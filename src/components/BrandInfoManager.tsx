@@ -46,46 +46,65 @@ export const BrandInfoManager: React.FC<BrandInfoManagerProps> = ({
   onUpdateBrandConfig,
 }) => {
   const [activeSubTab, setActiveSubTab] = useState<'header' | 'footer_profile' | 'sections' | 'links' | 'preview'>('header');
+  const currentSlug = getStoreSlugFromUrl();
   const onUpdateRef = useRef(onUpdateBrandConfig);
   useEffect(() => {
     onUpdateRef.current = onUpdateBrandConfig;
   }, [onUpdateBrandConfig]);
 
   const [formData, _setFormData] = useState<BrandHeaderFooterConfig>(() => JSON.parse(JSON.stringify(brandConfig)));
+  const formDataRef = useRef<BrandHeaderFooterConfig>(formData);
 
-  // Sync internal form data if external brandConfig prop updates
+  // Sync internal form data hanya jika brandConfig eksternal benar-benar berubah (mis. load awal dari MySQL)
   useEffect(() => {
-    if (brandConfig) {
-      _setFormData(JSON.parse(JSON.stringify(brandConfig)));
-    }
+    if (!brandConfig) return;
+    try {
+      const incomingSerialized = JSON.stringify(brandConfig);
+      const currentSerialized = JSON.stringify(formDataRef.current);
+      if (incomingSerialized !== currentSerialized) {
+        const cloned = JSON.parse(incomingSerialized) as BrandHeaderFooterConfig;
+        formDataRef.current = cloned;
+        _setFormData(cloned);
+      }
+    } catch {}
   }, [brandConfig]);
 
-  // Robust setFormData that automatically updates local state, parent App state, localStorage, and broadcasts
+  // Update form state secara bersih tanpa side-effect di dalam React state updater
   const setFormData = (updater: BrandHeaderFooterConfig | ((prev: BrandHeaderFooterConfig) => BrandHeaderFooterConfig)) => {
-    _setFormData((prev) => {
-      const next = typeof updater === 'function' ? updater(prev) : updater;
-      if (onUpdateRef.current) {
-        onUpdateRef.current(next);
-      }
-      try {
+    const prev = formDataRef.current;
+    const rawNext = typeof updater === 'function' ? updater(prev) : updater;
+    const next: BrandHeaderFooterConfig = {
+      ...rawNext,
+      updatedAt: rawNext.updatedAt || new Date().toISOString(),
+    };
+    formDataRef.current = next;
+    _setFormData(next);
+
+    try {
+      const tenantKey = getTenantStorageKey('toko_online_brand_config', currentSlug);
+      localStorage.setItem(tenantKey, JSON.stringify(next));
+      if (currentSlug === 'default') {
         localStorage.setItem('toko_online_brand_config', JSON.stringify(next));
         localStorage.setItem('kuickmart_brand_config', JSON.stringify(next));
-        window.dispatchEvent(new CustomEvent('brand_config_updated', { detail: next }));
-      } catch (e) {
-        console.error(e);
       }
-      // Sinkronisasikan logo address bar seketika
-      updateAddressBarFavicon({
-        imageUrl: next.brandLogoImageUrl,
-        text: next.brandLogoText,
-        storeName: next.brandNamePart1,
-      });
-      return next;
+    } catch (e) {
+      console.error(e);
+    }
+
+    if (onUpdateRef.current) {
+      onUpdateRef.current(next);
+    }
+
+    updateAddressBarFavicon({
+      imageUrl: next.brandLogoImageUrl,
+      text: next.brandLogoText,
+      storeName: next.brandNamePart1,
     });
   };
 
-  const [feedbackNotice, setFeedbackNotice] = useState<{ type: 'success' | 'info'; message: string } | null>(null);
+  const [feedbackNotice, setFeedbackNotice] = useState<{ type: 'success' | 'info' | 'error'; message: string } | null>(null);
   const [isUploadingLogo, setIsUploadingLogo] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
 
   // States for adding / editing a feature item in a section
   const [targetSectionId, setTargetSectionId] = useState<string | null>(null);
@@ -140,28 +159,42 @@ export const BrandInfoManager: React.FC<BrandInfoManagerProps> = ({
     'star': { icon: <Star className="w-4 h-4 text-yellow-500" />, label: 'Bintang & Kualitas' },
   };
 
-  const showNotification = (message: string, type: 'success' | 'info' = 'success') => {
+  const showNotification = (message: string, type: 'success' | 'info' | 'error' = 'success') => {
     setFeedbackNotice({ type, message });
     setTimeout(() => {
       setFeedbackNotice(null);
-    }, 4000);
+    }, 4500);
   };
 
-  const handleSaveAll = () => {
-    const updated = {
-      ...formData,
+  const handleSaveAll = async () => {
+    if (isSaving) return;
+    setIsSaving(true);
+    const updated: BrandHeaderFooterConfig = {
+      ...formDataRef.current,
       updatedAt: new Date().toISOString(),
     };
     setFormData(updated);
-    saveAppSettingsToDatabase({ brandConfig: updated });
-    showNotification('Konfigurasi identitas Brand, Header, dan Logo berhasil disimpan ke database dan langsung aktif di halaman toko & address bar!');
+    try {
+      const saved = await saveAppSettingsToDatabase({ brandConfig: updated }, currentSlug);
+      if (saved) {
+        showNotification('Konfigurasi Brand, Header & Footer berhasil disimpan permanen ke database MySQL dan langsung aktif di seluruh halaman toko!');
+      } else {
+        showNotification('Gagal menghubungi server database MySQL saat menyimpan. Silakan periksa koneksi server dan coba lagi.', 'error');
+      }
+    } finally {
+      setIsSaving(false);
+    }
   };
 
-  const handleResetToDefault = () => {
+  const handleResetToDefault = async () => {
     if (confirm('Apakah Anda yakin ingin mengembalikan semua informasi Brand, Header, dan Footer ke konfigurasi bawaan pabrik?')) {
-      const resetData = JSON.parse(JSON.stringify(INITIAL_BRAND_CONFIG));
+      const resetData: BrandHeaderFooterConfig = {
+        ...JSON.parse(JSON.stringify(INITIAL_BRAND_CONFIG)),
+        updatedAt: new Date().toISOString(),
+      };
       setFormData(resetData);
-      showNotification('Informasi berhasil di-reset ke nilai default pabrik.', 'info');
+      await saveAppSettingsToDatabase({ brandConfig: resetData }, currentSlug);
+      showNotification('Informasi berhasil di-reset ke nilai default pabrik dan disimpan ke database MySQL.', 'info');
     }
   };
 
@@ -363,10 +396,11 @@ export const BrandInfoManager: React.FC<BrandInfoManagerProps> = ({
           </button>
           <button
             onClick={handleSaveAll}
-            className="px-4 py-2 bg-amber-400 hover:bg-amber-500 text-stone-950 rounded-xl text-xs font-extrabold flex items-center gap-1.5 shadow-md transition-all active:scale-95 cursor-pointer"
+            disabled={isSaving}
+            className="px-4 py-2 bg-amber-400 hover:bg-amber-500 disabled:opacity-60 text-stone-950 rounded-xl text-xs font-extrabold flex items-center gap-1.5 shadow-md transition-all active:scale-95 cursor-pointer"
           >
             <Save className="w-4 h-4" />
-            <span>Simpan Perubahan</span>
+            <span>{isSaving ? 'Menyimpan ke MySQL...' : 'Simpan Perubahan'}</span>
           </button>
         </div>
       </div>
@@ -374,10 +408,14 @@ export const BrandInfoManager: React.FC<BrandInfoManagerProps> = ({
       {/* Notification Toast */}
       {feedbackNotice && (
         <div className={`p-3.5 rounded-2xl text-xs font-semibold flex items-center justify-between gap-2 shadow-xs transition-all animate-in fade-in duration-200 ${
-          feedbackNotice.type === 'success' ? 'bg-emerald-50 text-emerald-900 border border-emerald-200' : 'bg-blue-50 text-blue-900 border border-blue-200'
+          feedbackNotice.type === 'success'
+            ? 'bg-emerald-50 text-emerald-900 border border-emerald-200'
+            : feedbackNotice.type === 'error'
+              ? 'bg-red-50 text-red-900 border border-red-200'
+              : 'bg-blue-50 text-blue-900 border border-blue-200'
         }`}>
           <div className="flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            <CheckCircle2 className={`w-4 h-4 shrink-0 ${feedbackNotice.type === 'error' ? 'text-red-600' : 'text-emerald-600'}`} />
             <span>{feedbackNotice.message}</span>
           </div>
           <button onClick={() => setFeedbackNotice(null)} className="text-stone-400 hover:text-stone-700 text-sm font-bold">×</button>

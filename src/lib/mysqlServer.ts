@@ -154,7 +154,7 @@ export async function testMySqlConnection(): Promise<{
 
     // Hitung baris di tabel utama jika ada
     const counts: Record<string, number> = {};
-    const tables = ['products', 'orders', 'categories', 'brands', 'customers', 'staff_users', 'purchase_orders', 'suppliers'];
+    const tables = ['products', 'orders', 'categories', 'brands', 'customers', 'staff_users', 'purchase_orders', 'suppliers', 'store_settings'];
     for (const t of tables) {
       try {
         const [c]: any = await p.query(`SELECT COUNT(*) as count FROM ${t}`);

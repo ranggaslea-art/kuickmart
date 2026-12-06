@@ -1,12 +1,12 @@
 /**
  * Database Settings Manager
- * Menyimpan dan meload semua pengaturan aplikasi dari Database (MySQL / Server Store DB)
- * sebagai patokan utama (single source of truth) aplikasi.
+ * Menyimpan dan meload semua pengaturan aplikasi (Brand, Header, Footer, Identitas Toko)
+ * dari Database MySQL (tabel store_settings) sebagai patokan utama (single source of truth).
  */
 
 import { BrandHeaderFooterConfig, StoreTenantIdentity, ReceiptInfo, StorePromoInfo, CourierInfo } from '../types';
 import { INITIAL_BRAND_CONFIG } from '../data/mockData';
-import { getStoreSlugFromUrl, syncBrandConfigFromTenant, normalizeTenantSlug } from './tenantHelper';
+import { getStoreSlugFromUrl, getTenantStorageKey, syncBrandConfigFromTenant, normalizeTenantSlug } from './tenantHelper';
 import { updateAddressBarFavicon } from './faviconHelper';
 
 export interface AppSettingsPayload {
@@ -22,16 +22,17 @@ export interface AppSettingsResponse {
   success: boolean;
   slug: string;
   brandConfig?: BrandHeaderFooterConfig;
+  hasSavedBrandConfig?: boolean;
   tenant?: StoreTenantIdentity;
   receiptConfigs?: ReceiptInfo[];
   storePromos?: StorePromoInfo[];
   couriers?: CourierInfo[];
-  source?: 'database' | 'local_fallback';
+  source?: 'mysql' | 'database' | 'server_file' | 'local_fallback';
   updatedAt?: string;
 }
 
 /**
- * Muat seluruh pengaturan aplikasi dari Database Server
+ * Muat seluruh pengaturan aplikasi dari Database Server (MySQL store_settings)
  */
 export async function loadAppSettingsFromDatabase(
   storeSlug?: string
@@ -46,15 +47,25 @@ export async function loadAppSettingsFromDatabase(
         'Accept': 'application/json',
         'x-tenant-slug': cleanSlug,
       },
-      cache: 'no-cache',
+      cache: 'no-store',
     });
 
     if (res.ok) {
       const data = await res.json();
       if (data && data.success && data.settings) {
         const settings = data.settings;
+        const hasSavedBrandConfig = Boolean(settings.brandConfig);
         const brandConfig: BrandHeaderFooterConfig = settings.brandConfig
-          ? { ...INITIAL_BRAND_CONFIG, ...settings.brandConfig }
+          ? {
+              ...INITIAL_BRAND_CONFIG,
+              ...settings.brandConfig,
+              sections: Array.isArray(settings.brandConfig.sections)
+                ? settings.brandConfig.sections
+                : INITIAL_BRAND_CONFIG.sections,
+              bottomLinks: Array.isArray(settings.brandConfig.bottomLinks)
+                ? settings.brandConfig.bottomLinks
+                : INITIAL_BRAND_CONFIG.bottomLinks,
+            }
           : (settings.tenant ? syncBrandConfigFromTenant(settings.tenant, INITIAL_BRAND_CONFIG) : INITIAL_BRAND_CONFIG);
 
         const tenant: StoreTenantIdentity | undefined = settings.tenant;
@@ -68,10 +79,10 @@ export async function loadAppSettingsFromDatabase(
             primaryColor: tenant?.primaryColor,
           });
 
-          // Cache lokal untuk offline fallback
+          // Cache lokal untuk offline fallback saja
           try {
-            if (brandConfig) {
-              localStorage.setItem(`toko_online_brand_config_${cleanSlug}`, JSON.stringify(brandConfig));
+            if (brandConfig && hasSavedBrandConfig) {
+              localStorage.setItem(getTenantStorageKey('toko_online_brand_config', cleanSlug), JSON.stringify(brandConfig));
               if (cleanSlug === 'default') {
                 localStorage.setItem('toko_online_brand_config', JSON.stringify(brandConfig));
                 localStorage.setItem('kuickmart_brand_config', JSON.stringify(brandConfig));
@@ -84,11 +95,12 @@ export async function loadAppSettingsFromDatabase(
           success: true,
           slug: cleanSlug,
           brandConfig,
+          hasSavedBrandConfig,
           tenant,
           receiptConfigs: settings.receiptConfigs,
           storePromos: settings.storePromos,
           couriers: settings.couriers,
-          source: 'database',
+          source: data.source === 'mysql' ? 'mysql' : 'database',
           updatedAt: settings.updatedAt || new Date().toISOString(),
         };
       }
@@ -101,7 +113,7 @@ export async function loadAppSettingsFromDatabase(
 }
 
 /**
- * Simpan seluruh konfigurasi aplikasi langsung ke Database Server
+ * Simpan konfigurasi aplikasi langsung ke Database Server (MySQL store_settings)
  */
 export async function saveAppSettingsToDatabase(
   payload: AppSettingsPayload,
@@ -111,15 +123,32 @@ export async function saveAppSettingsToDatabase(
     storeSlug || payload.slug || (typeof window !== 'undefined' ? getStoreSlugFromUrl() : 'default')
   );
 
+  const normalizedBrandConfig = payload.brandConfig
+    ? {
+        ...payload.brandConfig,
+        updatedAt: payload.brandConfig.updatedAt || new Date().toISOString(),
+      }
+    : undefined;
+
   const fullPayload: AppSettingsPayload = {
     ...payload,
+    ...(normalizedBrandConfig ? { brandConfig: normalizedBrandConfig } : {}),
     slug: cleanSlug,
   };
 
-  // Segera perbarui logo address bar jika payload menyertakan brandConfig atau tenant
+  // Update cache & logo address bar segera jika payload menyertakan brandConfig atau tenant
   if (typeof window !== 'undefined') {
     const brand = fullPayload.brandConfig;
     const tenant = fullPayload.tenant;
+    if (brand) {
+      try {
+        localStorage.setItem(getTenantStorageKey('toko_online_brand_config', cleanSlug), JSON.stringify(brand));
+        if (cleanSlug === 'default') {
+          localStorage.setItem('toko_online_brand_config', JSON.stringify(brand));
+          localStorage.setItem('kuickmart_brand_config', JSON.stringify(brand));
+        }
+      } catch {}
+    }
     if (brand || tenant) {
       updateAddressBarFavicon({
         imageUrl: brand?.brandLogoImageUrl || tenant?.logoUrl,

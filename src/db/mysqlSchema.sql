@@ -257,3 +257,12 @@ CREATE TABLE IF NOT EXISTS purchase_orders (
   INDEX idx_po_due_date (due_date)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- 13. TABEL PENGATURAN TOKO, BRAND & FOOTER (STORE_SETTINGS)
+CREATE TABLE IF NOT EXISTS store_settings (
+  tenant_slug VARCHAR(64) NOT NULL DEFAULT 'default',
+  module_key VARCHAR(64) NOT NULL,
+  config_data LONGTEXT NOT NULL,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (tenant_slug, module_key),
+  INDEX idx_store_settings_tenant (tenant_slug)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

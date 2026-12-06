@@ -120,7 +120,7 @@ export async function saveTenantDataToCloud<T = any>(
         : moduleKey === 'promos' ? 'storePromos'
         : 'couriers';
 
-      fetch('/api/app-settings', {
+      const res = await fetch('/api/app-settings', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -130,7 +130,8 @@ export async function saveTenantDataToCloud<T = any>(
           slug: effectiveSlug,
           [payloadKey]: data,
         }),
-      }).catch((err) => console.warn('[CloudSync] App-settings post error:', err));
+      });
+      return res.ok;
     }
   } catch (mysqlErr) {
     console.warn(`[CloudSync] Sinkronisasi server untuk ${moduleKey}:`, mysqlErr);

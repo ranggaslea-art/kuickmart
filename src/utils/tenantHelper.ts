@@ -716,11 +716,18 @@ export async function saveStoreTenantConfig(config: StoreTenantIdentity): Promis
       console.warn('[TenantHelper] Gagal sync ke server backend:', apiErr);
     });
 
-    // 5. Sync ke Database MySQL agar langsung terbaca di hardware online lain
+    // 5. Sync identitas tenant ke Database MySQL agar langsung terbaca di hardware online lain
+    // JANGAN menimpa konfigurasi brand/footer yang sudah dikustomisasi dengan INITIAL_BRAND_CONFIG!
     import('./tenantCloudSync').then(({ saveTenantDataToCloud }) => {
       saveTenantDataToCloud('identity', updatedConfig, slug);
-      const brand = syncBrandConfigFromTenant(updatedConfig, INITIAL_BRAND_CONFIG);
-      saveTenantDataToCloud('brand', brand, slug);
+      try {
+        const tenantBrandKey = getTenantStorageKey('toko_online_brand_config', slug);
+        const existingBrandRaw = localStorage.getItem(tenantBrandKey) || (slug === 'default' ? localStorage.getItem('toko_online_brand_config') : null);
+        if (!existingBrandRaw && slug !== 'default') {
+          const initialBrand = syncBrandConfigFromTenant(updatedConfig, INITIAL_BRAND_CONFIG);
+          saveTenantDataToCloud('brand', initialBrand, slug);
+        }
+      } catch {}
     }).catch(() => {});
 
     return true;
@@ -737,11 +744,12 @@ export function syncBrandConfigFromTenant(
   tenant: StoreTenantIdentity,
   prevBrand: BrandHeaderFooterConfig
 ): BrandHeaderFooterConfig {
+  const hasSavedBrandEdits = Boolean(prevBrand.updatedAt);
   const parts = tenant.storeName.trim().split(/\s+/);
   let namePart1 = prevBrand.brandNamePart1 || tenant.storeName;
   let namePart2 = prevBrand.brandNamePart2 || '';
 
-  if (!prevBrand.brandNamePart1 || prevBrand.brandNamePart1 === 'KuickMart') {
+  if (!hasSavedBrandEdits && (!prevBrand.brandNamePart1 || prevBrand.brandNamePart1 === 'KuickMart')) {
     if (parts.length >= 2) {
       namePart1 = parts[0];
       namePart2 = parts.slice(1).join(' ');
@@ -751,13 +759,36 @@ export function syncBrandConfigFromTenant(
     }
   }
 
-  const effectiveLogoUrl = tenant.logoUrl && tenant.logoUrl.trim().length > 0
-    ? tenant.logoUrl.trim()
-    : (prevBrand.brandLogoImageUrl || '/logo.png');
+  const effectiveLogoUrl = prevBrand.brandLogoImageUrl && prevBrand.brandLogoImageUrl !== INITIAL_BRAND_CONFIG.brandLogoImageUrl
+    ? prevBrand.brandLogoImageUrl
+    : (tenant.logoUrl && tenant.logoUrl.trim().length > 0
+      ? tenant.logoUrl.trim()
+      : (prevBrand.brandLogoImageUrl || '/logo.png'));
 
-  const effectiveLogoText = tenant.logoText && tenant.logoText.trim().length > 0
-    ? tenant.logoText.trim()
-    : (prevBrand.brandLogoText || 'TO');
+  const effectiveLogoText = hasSavedBrandEdits && prevBrand.brandLogoText
+    ? prevBrand.brandLogoText
+    : (tenant.logoText && tenant.logoText.trim().length > 0
+      ? tenant.logoText.trim()
+      : (prevBrand.brandLogoText || 'TO'));
+
+  const hasCustomTagline = Boolean(
+    hasSavedBrandEdits ||
+    (prevBrand.tagline && prevBrand.tagline !== INITIAL_BRAND_CONFIG.tagline)
+  );
+  const hasCustomFooterBrand = Boolean(
+    hasSavedBrandEdits ||
+    (prevBrand.footerBrandName && prevBrand.footerBrandName !== INITIAL_BRAND_CONFIG.footerBrandName)
+  );
+  const hasCustomFooterDesc = Boolean(
+    hasSavedBrandEdits ||
+    (prevBrand.footerDescription &&
+      prevBrand.footerDescription !== INITIAL_BRAND_CONFIG.footerDescription &&
+      !prevBrand.footerDescription.startsWith('Platform belanja & kasir online resmi '))
+  );
+  const hasCustomCopyright = Boolean(
+    hasSavedBrandEdits ||
+    (prevBrand.copyrightText && prevBrand.copyrightText !== INITIAL_BRAND_CONFIG.copyrightText)
+  );
 
   return {
     ...prevBrand,
@@ -765,11 +796,17 @@ export function syncBrandConfigFromTenant(
     brandNamePart2: namePart2,
     brandLogoText: effectiveLogoText,
     brandLogoImageUrl: effectiveLogoUrl,
-    tagline: tenant.tagline || prevBrand.tagline,
-    footerBrandName: tenant.storeName.toUpperCase(),
-    footerDescription: `Platform belanja & kasir online resmi ${tenant.storeName}. Melayani pengiriman cepat dan pembayaran instan QRIS / Virtual Account DOKU.`,
-    copyrightText: `© ${new Date().getFullYear()} ${tenant.storeName}. All rights reserved.`,
-    updatedAt: new Date().toISOString(),
+    tagline: hasCustomTagline ? prevBrand.tagline : (tenant.tagline || prevBrand.tagline),
+    footerBrandName: hasCustomFooterBrand
+      ? prevBrand.footerBrandName
+      : tenant.storeName.toUpperCase(),
+    footerDescription: hasCustomFooterDesc
+      ? prevBrand.footerDescription
+      : `Platform belanja & kasir online resmi ${tenant.storeName}. Melayani pengiriman cepat dan pembayaran instan QRIS / Virtual Account DOKU.`,
+    copyrightText: hasCustomCopyright
+      ? prevBrand.copyrightText
+      : `© ${new Date().getFullYear()} ${tenant.storeName}. All rights reserved.`,
+    updatedAt: prevBrand.updatedAt,
   };
 }
 

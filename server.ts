@@ -201,6 +201,176 @@ function saveAppSettingsToFile() {
 
 loadAppSettingsFromFile();
 
+// Helper MySQL untuk tabel store_settings (brand_config / footer, header, identity, promo, struk, splash, live)
+const SETTINGS_KEY_TO_MYSQL_MODULE: Array<{ settingsKey: string; moduleKey: string }> = [
+  { settingsKey: 'brandConfig', moduleKey: 'brand_config' },
+  { settingsKey: 'tenant', moduleKey: 'identity' },
+  { settingsKey: 'receiptConfigs', moduleKey: 'receipt_configs' },
+  { settingsKey: 'storePromos', moduleKey: 'store_promos' },
+  { settingsKey: 'couriers', moduleKey: 'couriers' },
+  { settingsKey: 'splashConfig', moduleKey: 'splash_config' },
+  { settingsKey: 'liveStreamConfig', moduleKey: 'live_stream_config' },
+];
+
+async function ensureStoreSettingsTableInMySql(): Promise<boolean> {
+  const res = await executeRealMySqlQuery(`
+    CREATE TABLE IF NOT EXISTS store_settings (
+      tenant_slug VARCHAR(64) NOT NULL DEFAULT 'default',
+      module_key VARCHAR(64) NOT NULL,
+      config_data LONGTEXT NOT NULL,
+      updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      PRIMARY KEY (tenant_slug, module_key),
+      INDEX idx_store_settings_tenant (tenant_slug)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+  `);
+  return res.ok;
+}
+
+async function saveStoreSettingModulesToMySql(
+  slug: string,
+  modules: Record<string, any>
+): Promise<{ mysqlSaved: boolean; savedModules: string[]; error?: string }> {
+  const cleanSlug = (slug || 'default').trim().toLowerCase() || 'default';
+  const ready = await ensureStoreSettingsTableInMySql();
+  if (!ready) {
+    return { mysqlSaved: false, savedModules: [], error: 'MySQL server offline' };
+  }
+
+  const savedModules: string[] = [];
+  for (const [moduleKey, payload] of Object.entries(modules)) {
+    if (payload === undefined || payload === null) continue;
+    const serialized = typeof payload === 'string' ? payload : JSON.stringify(payload);
+    const res = await executeRealMySqlQuery(
+      `INSERT INTO store_settings (tenant_slug, module_key, config_data)
+       VALUES (?, ?, ?)
+       ON DUPLICATE KEY UPDATE config_data = VALUES(config_data)`,
+      [cleanSlug, moduleKey, serialized]
+    );
+    if (res.ok === false) {
+      return { mysqlSaved: false, savedModules, error: res.error };
+    }
+    savedModules.push(moduleKey);
+  }
+  return { mysqlSaved: true, savedModules };
+}
+
+async function loadStoreSettingsFromMySql(slug: string): Promise<{
+  source: 'mysql' | 'server_file';
+  settings: Record<string, any>;
+  tenant: any;
+  hasSavedBrandConfig: boolean;
+}> {
+  const cleanSlug = (slug || 'default').trim().toLowerCase() || 'default';
+  const fileSlugSettings = appSettingsMap[cleanSlug] ? { ...appSettingsMap[cleanSlug] } : {};
+  const defaultFileSettings = cleanSlug !== 'default' && appSettingsMap['default'] ? appSettingsMap['default'] : {};
+
+  const ready = await ensureStoreSettingsTableInMySql();
+  if (ready) {
+    const querySlugs = cleanSlug === 'default' ? ['default'] : [cleanSlug, 'default'];
+    const placeholders = querySlugs.map(() => '?').join(', ');
+    const rowsRes = await executeRealMySqlQuery<any[]>(
+      `SELECT tenant_slug, module_key, config_data, updated_at
+       FROM store_settings
+       WHERE tenant_slug IN (${placeholders})`,
+      querySlugs
+    );
+
+    if (rowsRes.ok && Array.isArray(rowsRes.rows)) {
+      const slugMap: Record<string, any> = {};
+      const defaultMap: Record<string, any> = {};
+      let latestUpdatedAt = '';
+
+      for (const row of rowsRes.rows) {
+        const rowSlug = String(row.tenant_slug || 'default').toLowerCase();
+        const modKey = String(row.module_key || '');
+        let parsed: any = null;
+        try {
+          parsed = typeof row.config_data === 'string' ? JSON.parse(row.config_data) : row.config_data;
+        } catch {
+          parsed = null;
+        }
+        if (parsed === null || parsed === undefined) continue;
+
+        const mapping = SETTINGS_KEY_TO_MYSQL_MODULE.find((m) => m.moduleKey === modKey);
+        if (!mapping) continue;
+
+        if (rowSlug === cleanSlug) {
+          slugMap[mapping.settingsKey] = parsed;
+          if (row.updated_at && String(row.updated_at) > latestUpdatedAt) {
+            latestUpdatedAt = new Date(row.updated_at).toISOString();
+          }
+        } else if (rowSlug === 'default') {
+          defaultMap[mapping.settingsKey] = parsed;
+        }
+      }
+
+      // Seed data dari JSON cache lokal ke MySQL jika di MySQL belum ada untuk modul yang sudah ada di file
+      const missingToSeed: Record<string, any> = {};
+      for (const { settingsKey, moduleKey } of SETTINGS_KEY_TO_MYSQL_MODULE) {
+        if (slugMap[settingsKey] === undefined && fileSlugSettings[settingsKey] !== undefined) {
+          missingToSeed[moduleKey] = fileSlugSettings[settingsKey];
+          slugMap[settingsKey] = fileSlugSettings[settingsKey];
+        }
+      }
+      if (Object.keys(missingToSeed).length > 0) {
+        await saveStoreSettingModulesToMySql(cleanSlug, missingToSeed);
+      }
+
+      // Sinkronisasi cache memori & file dengan data MySQL (MySQL adalah patokan utama)
+      if (Object.keys(slugMap).length > 0) {
+        appSettingsMap[cleanSlug] = {
+          ...(appSettingsMap[cleanSlug] || {}),
+          ...slugMap,
+          updatedAt: latestUpdatedAt || appSettingsMap[cleanSlug]?.updatedAt || new Date().toISOString(),
+        };
+        if (slugMap.tenant && typeof slugMap.tenant === 'object') {
+          const existingTenant = tenantStoreMap[cleanSlug] || {};
+          tenantStoreMap[cleanSlug] = {
+            ...existingTenant,
+            ...slugMap.tenant,
+            storeSlug: cleanSlug,
+            dokuSettings: {
+              ...(existingTenant.dokuSettings || {}),
+              ...(slugMap.tenant.dokuSettings || {}),
+              secretKey:
+                slugMap.tenant.dokuSettings?.secretKey && !String(slugMap.tenant.dokuSettings.secretKey).includes('••')
+                  ? slugMap.tenant.dokuSettings.secretKey
+                  : existingTenant.dokuSettings?.secretKey || '',
+            },
+          };
+        }
+        saveAppSettingsToFile();
+      }
+
+      const mergedSettings: Record<string, any> = {
+        ...defaultFileSettings,
+        ...defaultMap,
+        ...fileSlugSettings,
+        ...slugMap,
+        updatedAt: latestUpdatedAt || appSettingsMap[cleanSlug]?.updatedAt || new Date().toISOString(),
+      };
+      const tenant = tenantStoreMap[cleanSlug] || mergedSettings.tenant || tenantStoreMap['default'] || null;
+
+      return {
+        source: 'mysql',
+        settings: mergedSettings,
+        tenant,
+        hasSavedBrandConfig: Boolean(slugMap.brandConfig || fileSlugSettings.brandConfig || defaultMap.brandConfig || defaultFileSettings.brandConfig),
+      };
+    }
+  }
+
+  // Fallback hanya jika server MySQL sedang offline
+  const mergedFallback = { ...defaultFileSettings, ...fileSlugSettings };
+  const tenant = tenantStoreMap[cleanSlug] || mergedFallback.tenant || tenantStoreMap['default'] || null;
+  return {
+    source: 'server_file',
+    settings: mergedFallback,
+    tenant,
+    hasSavedBrandConfig: Boolean(fileSlugSettings.brandConfig || defaultFileSettings.brandConfig),
+  };
+}
+
 // File penyimpanan data seluruh Cabang Toko (Outlet Fisik & Subdomain Toko Cabang)
 const STORE_BRANCHES_FILE = path.join(process.cwd(), 'data', 'store_branches.json');
 let storeBranchesList: any[] = [];
@@ -442,10 +612,11 @@ async function startServer() {
   });
 
   // 1b. Tenant Store Profile & DOKU Settings API
-  app.get('/api/tenant/config', (req, res) => {
-    const slug = ((req.query.slug as string) || (req.headers['x-tenant-slug'] as string) || 'default').toLowerCase();
-    const tenant = tenantStoreMap[slug] || null;
-    const settings = appSettingsMap[slug] || appSettingsMap['default'] || null;
+  app.get('/api/tenant/config', async (req, res) => {
+    const slug = ((req.query.slug as string) || (req.headers['x-tenant-slug'] as string) || 'default').toLowerCase().trim() || 'default';
+    const loaded = await loadStoreSettingsFromMySql(slug);
+    const tenant = tenantStoreMap[slug] || loaded.settings?.tenant || null;
+    const settings = loaded.settings || {};
 
     if (tenant) {
       const isTenantActive = tenant.isActive !== false;
@@ -461,28 +632,31 @@ async function startServer() {
           hasSecretKey: Boolean(tenant.dokuSettings?.secretKey && tenant.dokuSettings.secretKey.trim().length > 0),
         },
       };
-      return res.json({ 
-        success: true, 
+      return res.json({
+        success: true,
+        source: loaded.source,
         tenant: sanitized,
         brandConfig: settings?.brandConfig || null,
         isDisabled: !isTenantActive,
-        disabledReason: tenant.disabledReason || 'Subdomain ini telah dinonaktifkan oleh administrator lapakoke.com.'
+        disabledReason: tenant.disabledReason || 'Subdomain ini telah dinonaktifkan oleh administrator lapakoke.com.',
       });
     }
 
     return res.json({
       success: true,
+      source: loaded.source,
       tenant: null,
       brandConfig: settings?.brandConfig || null,
       message: `Tenant ${slug} belum terdaftar, silakan simpan pengaturan untuk mendaftarkan nama toko.`,
     });
   });
 
-  // 1b-0. App Settings API (Database adalah Patokan Utama Load Settingan Aplikasi)
-  app.get('/api/app-settings', (req, res) => {
-    const slug = ((req.query.slug as string) || (req.headers['x-tenant-slug'] as string) || 'default').toLowerCase();
-    const settings = appSettingsMap[slug] || appSettingsMap['default'] || {};
-    const tenant = tenantStoreMap[slug] || tenantStoreMap['default'] || null;
+  // 1b-0. App Settings API (Database MySQL store_settings adalah Patokan Utama Load Settingan Aplikasi)
+  app.get('/api/app-settings', async (req, res) => {
+    const slug = ((req.query.slug as string) || (req.headers['x-tenant-slug'] as string) || 'default').toLowerCase().trim() || 'default';
+    const loaded = await loadStoreSettingsFromMySql(slug);
+    const settings = loaded.settings || {};
+    const tenant = loaded.tenant || null;
 
     let sanitizedTenant = null;
     if (tenant) {
@@ -507,61 +681,93 @@ async function startServer() {
         storePromos: settings.storePromos || null,
         couriers: settings.couriers || null,
         splashConfig: settings.splashConfig || null,
+        liveStreamConfig: settings.liveStreamConfig || null,
         updatedAt: settings.updatedAt || new Date().toISOString(),
       },
-      source: 'database',
-      message: 'Pengaturan aplikasi berhasil dimuat dari database.',
+      hasSavedBrandConfig: loaded.hasSavedBrandConfig,
+      source: loaded.source,
+      message:
+        loaded.source === 'mysql'
+          ? 'Pengaturan aplikasi & footer berhasil dimuat dari database MySQL.'
+          : 'Pengaturan aplikasi dimuat dari cadangan server lokal (MySQL sedang offline).',
     });
   });
 
   app.post('/api/app-settings', async (req, res) => {
     try {
       const incoming = req.body || {};
-      const slug = (incoming.slug || incoming.storeSlug || (req.headers['x-tenant-slug'] as string) || 'default').trim().toLowerCase();
+      const slug = ((incoming.slug || incoming.storeSlug || (req.headers['x-tenant-slug'] as string) || 'default') as string).trim().toLowerCase() || 'default';
 
       if (!appSettingsMap[slug]) {
         appSettingsMap[slug] = {};
       }
 
+      const mysqlModulesToSave: Record<string, any> = {};
+
       if (incoming.brandConfig) {
-        appSettingsMap[slug].brandConfig = incoming.brandConfig;
-        if (incoming.brandConfig.brandLogoImageUrl || incoming.brandConfig.brandLogoText) {
+        const brandPayload = {
+          ...incoming.brandConfig,
+          updatedAt: incoming.brandConfig.updatedAt || new Date().toISOString(),
+        };
+        appSettingsMap[slug].brandConfig = brandPayload;
+        mysqlModulesToSave.brand_config = brandPayload;
+
+        if (brandPayload.brandLogoImageUrl || brandPayload.brandLogoText) {
           if (!tenantStoreMap[slug]) {
-            tenantStoreMap[slug] = { storeSlug: slug, storeName: incoming.brandConfig.brandNamePart1 || 'Toko Online' };
+            tenantStoreMap[slug] = { storeSlug: slug, storeName: brandPayload.brandNamePart1 || 'Toko Online' };
           }
-          if (incoming.brandConfig.brandLogoImageUrl) {
-            tenantStoreMap[slug].logoUrl = incoming.brandConfig.brandLogoImageUrl;
+          if (brandPayload.brandLogoImageUrl) {
+            tenantStoreMap[slug].logoUrl = brandPayload.brandLogoImageUrl;
           }
-          if (incoming.brandConfig.brandLogoText) {
-            tenantStoreMap[slug].logoText = incoming.brandConfig.brandLogoText;
+          if (brandPayload.brandLogoText) {
+            tenantStoreMap[slug].logoText = brandPayload.brandLogoText;
           }
         }
       }
 
       if (incoming.tenant) {
-        appSettingsMap[slug].tenant = incoming.tenant;
-        tenantStoreMap[slug] = {
-          ...(tenantStoreMap[slug] || {}),
+        const existingTenant = tenantStoreMap[slug] || {};
+        const incomingSecret = incoming.tenant.dokuSettings?.secretKey;
+        const resolvedSecretKey =
+          incomingSecret && !String(incomingSecret).includes('••')
+            ? incomingSecret
+            : existingTenant.dokuSettings?.secretKey || '';
+
+        const mergedTenant = {
+          ...existingTenant,
           ...incoming.tenant,
           storeSlug: slug,
+          dokuSettings: {
+            ...(existingTenant.dokuSettings || {}),
+            ...(incoming.tenant.dokuSettings || {}),
+            secretKey: resolvedSecretKey,
+          },
           updatedAt: new Date().toISOString(),
         };
+        appSettingsMap[slug].tenant = mergedTenant;
+        tenantStoreMap[slug] = mergedTenant;
+        mysqlModulesToSave.identity = mergedTenant;
       }
 
-      if (incoming.receiptConfigs) {
+      if (incoming.receiptConfigs !== undefined) {
         appSettingsMap[slug].receiptConfigs = incoming.receiptConfigs;
+        mysqlModulesToSave.receipt_configs = incoming.receiptConfigs;
       }
-      if (incoming.storePromos) {
+      if (incoming.storePromos !== undefined) {
         appSettingsMap[slug].storePromos = incoming.storePromos;
+        mysqlModulesToSave.store_promos = incoming.storePromos;
       }
-      if (incoming.couriers) {
+      if (incoming.couriers !== undefined) {
         appSettingsMap[slug].couriers = incoming.couriers;
+        mysqlModulesToSave.couriers = incoming.couriers;
       }
-      if (incoming.splashConfig) {
+      if (incoming.splashConfig !== undefined) {
         appSettingsMap[slug].splashConfig = incoming.splashConfig;
+        mysqlModulesToSave.splash_config = incoming.splashConfig;
       }
-      if (incoming.liveStreamConfig) {
+      if (incoming.liveStreamConfig !== undefined) {
         appSettingsMap[slug].liveStreamConfig = incoming.liveStreamConfig;
+        mysqlModulesToSave.live_stream_config = incoming.liveStreamConfig;
       }
 
       appSettingsMap[slug].updatedAt = new Date().toISOString();
@@ -569,44 +775,19 @@ async function startServer() {
       saveAppSettingsToFile();
       saveTenantsToFile();
 
-      // Simpan juga ke MySQL jika pool tersedia
-      try {
-        const pool = getMySqlPool();
-        if (pool) {
-          await pool.query(`
-            CREATE TABLE IF NOT EXISTS store_settings (
-              tenant_slug VARCHAR(64) NOT NULL DEFAULT 'default',
-              module_key VARCHAR(64) NOT NULL,
-              config_data LONGTEXT NOT NULL,
-              updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-              PRIMARY KEY (tenant_slug, module_key)
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-          `);
-          if (incoming.brandConfig) {
-            await pool.query(
-              `INSERT INTO store_settings (tenant_slug, module_key, config_data) VALUES (?, 'brand_config', ?) ON DUPLICATE KEY UPDATE config_data = VALUES(config_data)`,
-              [slug, JSON.stringify(incoming.brandConfig)]
-            );
-          }
-          if (incoming.tenant) {
-            await pool.query(
-              `INSERT INTO store_settings (tenant_slug, module_key, config_data) VALUES (?, 'identity', ?) ON DUPLICATE KEY UPDATE config_data = VALUES(config_data)`,
-              [slug, JSON.stringify(incoming.tenant)]
-            );
-          }
-          if (incoming.splashConfig) {
-            await pool.query(
-              `INSERT INTO store_settings (tenant_slug, module_key, config_data) VALUES (?, 'splash_config', ?) ON DUPLICATE KEY UPDATE config_data = VALUES(config_data)`,
-              [slug, JSON.stringify(incoming.splashConfig)]
-            );
-          }
-        }
-      } catch (_) {}
+      const mysqlResult = await saveStoreSettingModulesToMySql(slug, mysqlModulesToSave);
 
-      console.log(`[AppSettings] Pengaturan aplikasi untuk '${slug}' berhasil disimpan di database.`);
+      console.log(
+        `[AppSettings] Pengaturan '${slug}' disimpan (source=${mysqlResult.mysqlSaved ? 'mysql' : 'server_file'}, modules=${mysqlResult.savedModules.join(',') || 'file-only'}).`
+      );
       return res.json({
         success: true,
-        message: `Pengaturan toko '${slug}' berhasil disimpan secara permanen di database.`,
+        source: mysqlResult.mysqlSaved ? 'mysql' : 'server_file',
+        mysqlSaved: mysqlResult.mysqlSaved,
+        savedModules: mysqlResult.savedModules,
+        message: mysqlResult.mysqlSaved
+          ? `Pengaturan toko & footer '${slug}' berhasil disimpan secara permanen di database MySQL.`
+          : `Pengaturan toko '${slug}' disimpan di cadangan server (MySQL sedang offline).`,
         settings: appSettingsMap[slug],
       });
     } catch (err: any) {
@@ -615,21 +796,65 @@ async function startServer() {
     }
   });
 
-  // 1b-0b. Endpoint Khusus Splash Screen Per Subdomain
-  app.get('/api/splash-config', (req, res) => {
-    const slug = ((req.query.slug as string) || (req.headers['x-tenant-slug'] as string) || 'default').toLowerCase().trim();
-    const settings = appSettingsMap[slug] || {};
+  // 1b-0a. Endpoint MySQL Khusus Konfigurasi Brand, Header & Footer
+  app.get('/api/mysql/brand-config', async (req, res) => {
+    const slug = ((req.query.tenantSlug as string) || (req.query.slug as string) || (req.headers['x-tenant-slug'] as string) || 'default').toLowerCase().trim() || 'default';
+    const loaded = await loadStoreSettingsFromMySql(slug);
     return res.json({
       success: true,
       slug,
-      splashConfig: settings.splashConfig || null,
+      source: loaded.source,
+      brandConfig: loaded.settings?.brandConfig || null,
+    });
+  });
+
+  app.post('/api/mysql/brand-config', async (req, res) => {
+    try {
+      const incoming = req.body || {};
+      const slug = ((incoming.tenantSlug || incoming.slug || (req.headers['x-tenant-slug'] as string) || 'default') as string).toLowerCase().trim() || 'default';
+      const brandConfig = incoming.brandConfig || incoming.config || null;
+      if (!brandConfig || typeof brandConfig !== 'object') {
+        return res.status(400).json({ success: false, message: 'Data brandConfig wajib diisi' });
+      }
+
+      const payload = {
+        ...brandConfig,
+        updatedAt: brandConfig.updatedAt || new Date().toISOString(),
+      };
+      if (!appSettingsMap[slug]) appSettingsMap[slug] = {};
+      appSettingsMap[slug].brandConfig = payload;
+      appSettingsMap[slug].updatedAt = new Date().toISOString();
+      saveAppSettingsToFile();
+
+      const mysqlResult = await saveStoreSettingModulesToMySql(slug, { brand_config: payload });
+      return res.json({
+        success: true,
+        slug,
+        source: mysqlResult.mysqlSaved ? 'mysql' : 'server_file',
+        mysqlSaved: mysqlResult.mysqlSaved,
+        brandConfig: payload,
+      });
+    } catch (err: any) {
+      return res.status(500).json({ success: false, message: err.message || 'Gagal menyimpan brandConfig ke MySQL' });
+    }
+  });
+
+  // 1b-0b. Endpoint Khusus Splash Screen Per Subdomain
+  app.get('/api/splash-config', async (req, res) => {
+    const slug = ((req.query.slug as string) || (req.headers['x-tenant-slug'] as string) || 'default').toLowerCase().trim() || 'default';
+    const loaded = await loadStoreSettingsFromMySql(slug);
+    return res.json({
+      success: true,
+      slug,
+      source: loaded.source,
+      splashConfig: loaded.settings?.splashConfig || null,
     });
   });
 
   app.post('/api/splash-config', async (req, res) => {
     try {
       const incoming = req.body || {};
-      const slug = (incoming.slug || (req.headers['x-tenant-slug'] as string) || 'default').toLowerCase().trim();
+      const slug = (incoming.slug || (req.headers['x-tenant-slug'] as string) || 'default').toLowerCase().trim() || 'default';
       const splashConfig = incoming.config || incoming.splashConfig || incoming;
 
       if (!appSettingsMap[slug]) {
@@ -640,20 +865,12 @@ async function startServer() {
 
       saveAppSettingsToFile();
 
-      // Simpan ke MySQL jika tersedia
-      try {
-        const pool = getMySqlPool();
-        if (pool) {
-          await pool.query(
-            `INSERT INTO store_settings (tenant_slug, module_key, config_data) VALUES (?, 'splash_config', ?) ON DUPLICATE KEY UPDATE config_data = VALUES(config_data)`,
-            [slug, JSON.stringify(splashConfig)]
-          );
-        }
-      } catch (_) {}
+      const mysqlResult = await saveStoreSettingModulesToMySql(slug, { splash_config: splashConfig });
 
       return res.json({
         success: true,
         slug,
+        source: mysqlResult.mysqlSaved ? 'mysql' : 'server_file',
         message: `Splash screen untuk '${slug}' berhasil disimpan.`,
         splashConfig,
       });
@@ -663,9 +880,10 @@ async function startServer() {
   });
 
   // 1b-0c. Endpoint Khusus Live Streaming Toko Online Per Subdomain / Domain Utama
-  app.get('/api/live-stream-config', (req, res) => {
-    const slug = ((req.query.slug as string) || (req.headers['x-tenant-slug'] as string) || 'default').toLowerCase().trim();
-    const settings = appSettingsMap[slug] || {};
+  app.get('/api/live-stream-config', async (req, res) => {
+    const slug = ((req.query.slug as string) || (req.headers['x-tenant-slug'] as string) || 'default').toLowerCase().trim() || 'default';
+    const loaded = await loadStoreSettingsFromMySql(slug);
+    const settings = loaded.settings || {};
     let config = settings.liveStreamConfig
       ? { ...settings.liveStreamConfig }
       : {
@@ -698,11 +916,13 @@ async function startServer() {
       if (!appSettingsMap[slug]) appSettingsMap[slug] = {};
       appSettingsMap[slug].liveStreamConfig = config;
       saveAppSettingsToFile();
+      await saveStoreSettingModulesToMySql(slug, { live_stream_config: config });
     }
 
     return res.json({
       success: true,
       slug,
+      source: loaded.source,
       liveStreamConfig: config,
     });
   });
@@ -710,7 +930,7 @@ async function startServer() {
   app.post('/api/live-stream-config', async (req, res) => {
     try {
       const incoming = req.body || {};
-      const slug = (incoming.slug || (req.headers['x-tenant-slug'] as string) || 'default').toLowerCase().trim();
+      const slug = (incoming.slug || (req.headers['x-tenant-slug'] as string) || 'default').toLowerCase().trim() || 'default';
       const liveStreamConfig = incoming.config || incoming.liveStreamConfig || incoming;
 
       if (!appSettingsMap[slug]) {
@@ -721,20 +941,12 @@ async function startServer() {
 
       saveAppSettingsToFile();
 
-      // Simpan ke MySQL jika tersedia
-      try {
-        const pool = getMySqlPool();
-        if (pool) {
-          await pool.query(
-            `INSERT INTO store_settings (tenant_slug, module_key, config_data) VALUES (?, 'live_stream_config', ?) ON DUPLICATE KEY UPDATE config_data = VALUES(config_data)`,
-            [slug, JSON.stringify(liveStreamConfig)]
-          );
-        }
-      } catch (_) {}
+      const mysqlResult = await saveStoreSettingModulesToMySql(slug, { live_stream_config: liveStreamConfig });
 
       return res.json({
         success: true,
         slug,
+        source: mysqlResult.mysqlSaved ? 'mysql' : 'server_file',
         message: `Pengaturan Live Streaming untuk '${slug}' berhasil disimpan.`,
         liveStreamConfig,
       });
@@ -1584,7 +1796,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/tenant/config', (req, res) => {
+  app.post('/api/tenant/config', async (req, res) => {
     try {
       const incoming = req.body;
       if (!incoming || !incoming.storeSlug) {
@@ -1666,16 +1878,19 @@ async function startServer() {
       tenantStoreMap[slug] = updatedTenant;
       saveTenantsToFile();
 
-      // Sinkronisasikan juga ke appSettingsMap database
+      // Sinkronisasikan juga ke appSettingsMap & MySQL store_settings
       if (!appSettingsMap[slug]) {
         appSettingsMap[slug] = {};
       }
       appSettingsMap[slug].tenant = updatedTenant;
+      const tenantMysqlModules: Record<string, any> = { identity: updatedTenant };
       if (incoming.brandConfig) {
         appSettingsMap[slug].brandConfig = incoming.brandConfig;
+        tenantMysqlModules.brand_config = incoming.brandConfig;
       }
       appSettingsMap[slug].updatedAt = new Date().toISOString();
       saveAppSettingsToFile();
+      await saveStoreSettingModulesToMySql(slug, tenantMysqlModules);
 
       // Auto-sinkronisasi tenant / subdomain sebagai cabang toko di storeBranchesList & database MySQL
       if (slug !== 'default') {
@@ -4480,6 +4695,25 @@ async function startServer() {
           counts.purchases++;
         } catch (_) {}
       }
+
+      // 10. Simpan Pengaturan Brand, Header, Footer & Store Settings ke MySQL
+      try {
+        const existingAppSettings = appSettingsMap[tenantSlug] || {};
+        const settingsModules: Record<string, any> = {};
+        const reqBrandConfig = req.body?.brandConfig || existingAppSettings.brandConfig;
+        const reqTenant = req.body?.tenant || existingAppSettings.tenant || tenantStoreMap[tenantSlug];
+        if (reqBrandConfig) settingsModules.brand_config = reqBrandConfig;
+        if (reqTenant) settingsModules.identity = reqTenant;
+        if (existingAppSettings.receiptConfigs) settingsModules.receipt_configs = existingAppSettings.receiptConfigs;
+        if (existingAppSettings.storePromos) settingsModules.store_promos = existingAppSettings.storePromos;
+        if (existingAppSettings.couriers) settingsModules.couriers = existingAppSettings.couriers;
+        if (existingAppSettings.splashConfig) settingsModules.splash_config = existingAppSettings.splashConfig;
+        if (existingAppSettings.liveStreamConfig) settingsModules.live_stream_config = existingAppSettings.liveStreamConfig;
+        if (Object.keys(settingsModules).length > 0) {
+          const settingsRes = await saveStoreSettingModulesToMySql(tenantSlug, settingsModules);
+          counts.storeSettings = settingsRes.savedModules.length;
+        }
+      } catch (_) {}
 
       res.json({
         success: true,

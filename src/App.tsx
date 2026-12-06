@@ -575,19 +575,24 @@ export default function App() {
   }, []);
 
   // Brand, Header & Footer Configurations State (Add, Edit, Delete Info Brand & Footer)
+  const hasSavedBrandConfigRef = useRef(false);
+  const brandSaveDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [brandConfig, setBrandConfig] = useState<BrandHeaderFooterConfig>(() => {
     try {
       const tenantKey = getTenantStorageKey(STORAGE_BRAND_CONFIG_KEY, currentSlug);
       const saved = localStorage.getItem(tenantKey) || (currentSlug === 'default' ? localStorage.getItem(STORAGE_BRAND_CONFIG_KEY) || localStorage.getItem('kuickmart_brand_config') : null);
       if (saved) {
         const parsed = JSON.parse(saved);
+        if (parsed?.updatedAt) {
+          hasSavedBrandConfigRef.current = true;
+        }
         return {
           ...INITIAL_BRAND_CONFIG,
           ...parsed,
-          sections: Array.isArray(parsed.sections) && parsed.sections.length > 0
+          sections: Array.isArray(parsed.sections)
             ? parsed.sections
             : INITIAL_BRAND_CONFIG.sections,
-          bottomLinks: Array.isArray(parsed.bottomLinks) && parsed.bottomLinks.length > 0
+          bottomLinks: Array.isArray(parsed.bottomLinks)
             ? parsed.bottomLinks
             : INITIAL_BRAND_CONFIG.bottomLinks,
         };
@@ -717,13 +722,16 @@ export default function App() {
     }
   });
 
-  // 1. Patokan Utama: Load settingan aplikasi dari Database Server
+  // 1. Patokan Utama: Load settingan aplikasi & footer dari Database MySQL (store_settings)
   useEffect(() => {
     let isMounted = true;
     loadAppSettingsFromDatabase(currentSlug).then((dbData) => {
       if (!isMounted || !dbData) return;
 
-      if (dbData.brandConfig) {
+      if (dbData.hasSavedBrandConfig && dbData.brandConfig) {
+        hasSavedBrandConfigRef.current = true;
+        setBrandConfig(dbData.brandConfig);
+      } else if (dbData.brandConfig && !hasSavedBrandConfigRef.current) {
         setBrandConfig(dbData.brandConfig);
       }
       if (dbData.tenant) {
@@ -807,7 +815,9 @@ export default function App() {
     autoProvisionStoreTenant(slug).then((tenant) => {
       if (tenant) {
         setCurrentTenant(tenant);
-        setBrandConfig((prev) => syncBrandConfigFromTenant(tenant, prev));
+        if (!hasSavedBrandConfigRef.current) {
+          setBrandConfig((prev) => syncBrandConfigFromTenant(tenant, prev));
+        }
         setCurrentStore((prev) => ({
           ...prev,
           name: tenant.storeName,
@@ -1073,7 +1083,7 @@ export default function App() {
       const statusRes = await fetchMySqlStatus();
       setIsDatabaseConnected(Boolean(statusRes.connected));
 
-      const [dbProducts, dbCategories, dbBrands, dbOrders, dbStores, dbStaffUsers, onlineSubdomains] = await Promise.all([
+      const [dbProducts, dbCategories, dbBrands, dbOrders, dbStores, dbStaffUsers, onlineSubdomains, dbAppSettings] = await Promise.all([
         fetchProductsFromMySql(currentSlug).catch(() => null),
         fetchCategoriesFromMySql(currentSlug).catch(() => null),
         fetchBrandsFromMySql(currentSlug).catch(() => null),
@@ -1081,7 +1091,13 @@ export default function App() {
         fetchStoresFromMySql(currentSlug).catch(() => null),
         fetchStaffUsersFromMySql(currentSlug).catch(() => null),
         fetchRegisteredSubdomains().catch(() => []),
+        loadAppSettingsFromDatabase(currentSlug).catch(() => null),
       ]);
+
+      if (dbAppSettings?.hasSavedBrandConfig && dbAppSettings.brandConfig) {
+        hasSavedBrandConfigRef.current = true;
+        setBrandConfig(dbAppSettings.brandConfig);
+      }
 
       if (dbProducts && dbProducts.length > 0) {
         const formattedDb = dbProducts.map((p) => ({
@@ -1674,15 +1690,35 @@ export default function App() {
 
   const handleUpdateBrandConfig = (newConfig: BrandHeaderFooterConfig | ((prev: BrandHeaderFooterConfig) => BrandHeaderFooterConfig)) => {
     setBrandConfig((prev) => {
-      const next = typeof newConfig === 'function' ? newConfig(prev) : newConfig;
-      saveTenantDataToCloud('brand', next, currentSlug);
-      saveAppSettingsToDatabase({ brandConfig: next }, currentSlug);
+      const rawNext = typeof newConfig === 'function' ? newConfig(prev) : newConfig;
+      const next: BrandHeaderFooterConfig = {
+        ...rawNext,
+        updatedAt: rawNext.updatedAt || new Date().toISOString(),
+      };
+      hasSavedBrandConfigRef.current = true;
+
+      try {
+        const tenantKey = getTenantStorageKey(STORAGE_BRAND_CONFIG_KEY, currentSlug);
+        localStorage.setItem(tenantKey, JSON.stringify(next));
+        if (currentSlug === 'default') {
+          localStorage.setItem(STORAGE_BRAND_CONFIG_KEY, JSON.stringify(next));
+        }
+      } catch {}
+
       updateAddressBarFavicon({
         imageUrl: next.brandLogoImageUrl || currentTenant?.logoUrl,
         text: next.brandLogoText || currentTenant?.logoText,
         storeName: currentTenant?.storeName || next.brandNamePart1,
         primaryColor: currentTenant?.primaryColor,
       });
+
+      if (brandSaveDebounceRef.current) {
+        clearTimeout(brandSaveDebounceRef.current);
+      }
+      brandSaveDebounceRef.current = setTimeout(() => {
+        saveAppSettingsToDatabase({ brandConfig: next }, currentSlug);
+      }, 450);
+
       return next;
     });
   };
