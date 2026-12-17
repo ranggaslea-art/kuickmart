@@ -4505,13 +4505,79 @@ async function startServer() {
       }
 
       // 5. Simpan Customers
+      try {
+        const custAlters = [
+          'ALTER TABLE customers ADD COLUMN city VARCHAR(120)',
+          'ALTER TABLE customers ADD COLUMN detail_note TEXT',
+          'ALTER TABLE customers ADD COLUMN member_number VARCHAR(100)',
+          'ALTER TABLE customers ADD COLUMN barcode VARCHAR(100)',
+          'ALTER TABLE customers ADD COLUMN stamps INT DEFAULT 0',
+          'ALTER TABLE customers ADD COLUMN orders_count INT DEFAULT 0',
+          "ALTER TABLE customers ADD COLUMN status VARCHAR(20) DEFAULT 'active'",
+          'ALTER TABLE customers ADD COLUMN pin VARCHAR(150)',
+          'ALTER TABLE customers ADD COLUMN notes TEXT',
+          'ALTER TABLE customers ADD COLUMN latitude DECIMAL(11,7) DEFAULT NULL',
+          'ALTER TABLE customers ADD COLUMN longitude DECIMAL(11,7) DEFAULT NULL',
+          'ALTER TABLE customers ADD COLUMN maps_url TEXT',
+          'ALTER TABLE customers ADD COLUMN joined_date VARCHAR(64)',
+          'ALTER TABLE customers ADD COLUMN last_order_date VARCHAR(64)',
+          'ALTER TABLE customers ADD COLUMN last_login VARCHAR(100)',
+        ];
+        for (const stmt of custAlters) {
+          await pool.query(stmt).catch(() => {});
+        }
+      } catch (_) {}
       for (const cust of customers) {
         try {
           await pool.query(
-            `INSERT INTO customers (id, tenant_slug, name, phone, email, address, points, tier, total_spend)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-             ON DUPLICATE KEY UPDATE name=VALUES(name), phone=VALUES(phone), points=VALUES(points)`,
-            [cust.id, tenantSlug, cust.name, cust.phone || '', cust.email || '', cust.address || '', cust.points || 0, cust.tier || 'Reguler', cust.totalSpend || 0]
+            `INSERT INTO customers (
+              id, tenant_slug, name, phone, email, address, city, detail_note, member_number, barcode,
+              points, stamps, tier, total_spend, orders_count, status, pin, notes,
+              latitude, longitude, maps_url, joined_date, last_order_date, last_login
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON DUPLICATE KEY UPDATE
+              name=VALUES(name),
+              phone=VALUES(phone),
+              email=COALESCE(NULLIF(VALUES(email), ''), email),
+              address=VALUES(address),
+              city=VALUES(city),
+              detail_note=VALUES(detail_note),
+              points=VALUES(points),
+              stamps=VALUES(stamps),
+              tier=VALUES(tier),
+              total_spend=VALUES(total_spend),
+              orders_count=VALUES(orders_count),
+              status=VALUES(status),
+              notes=VALUES(notes),
+              latitude=COALESCE(VALUES(latitude), latitude),
+              longitude=COALESCE(VALUES(longitude), longitude),
+              maps_url=COALESCE(NULLIF(VALUES(maps_url), ''), maps_url)`,
+            [
+              cust.id,
+              tenantSlug,
+              cust.name,
+              cust.phone || '',
+              cust.email || '',
+              cust.address || '',
+              cust.city || '',
+              cust.detailNote || cust.notes || '',
+              cust.memberNumber || '',
+              cust.barcode || '',
+              Number(cust.points || 0),
+              Number(cust.stamps || 0),
+              cust.tier || 'Bronze',
+              Number(cust.totalSpent ?? cust.totalSpend ?? 0),
+              Number(cust.ordersCount || 0),
+              cust.status || 'active',
+              cust.pin || cust.password || '',
+              cust.notes || cust.detailNote || '',
+              cust.latitude ?? null,
+              cust.longitude ?? null,
+              cust.mapsUrl || '',
+              cust.joinedDate || '',
+              cust.lastOrderDate || '',
+              cust.lastLogin || '',
+            ]
           );
           counts.customers++;
         } catch (_) {}
@@ -5249,6 +5315,488 @@ async function startServer() {
       });
     } catch (err: any) {
       return res.status(500).json({ success: false, message: err.message || 'Gagal memverifikasi login.' });
+    }
+  });
+
+  // ==============================================================================
+  // MODUL PELANGGAN & MEMBER (MYSQL + FALLBACK PERSISTEN LINTAS PERANGKAT)
+  // ==============================================================================
+  const CUSTOMERS_FALLBACK_FILE = path.join(process.cwd(), 'data', 'customers.json');
+
+  function normalizeCustomerPhoneServer(raw: any): string {
+    let clean = String(raw || '').replace(/\D/g, '');
+    if (clean.startsWith('62')) clean = '0' + clean.slice(2);
+    return clean;
+  }
+
+  function readCustomersFallbackFile(): Record<string, any[]> {
+    try {
+      if (!fs.existsSync(CUSTOMERS_FALLBACK_FILE)) return {};
+      const raw = fs.readFileSync(CUSTOMERS_FALLBACK_FILE, 'utf-8');
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+
+  function writeCustomersFallbackFile(map: Record<string, any[]>) {
+    try {
+      const dir = path.dirname(CUSTOMERS_FALLBACK_FILE);
+      if (!fs.existsSync(dir)) {
+        fs.mkdirSync(dir, { recursive: true });
+      }
+      fs.writeFileSync(CUSTOMERS_FALLBACK_FILE, JSON.stringify(map, null, 2), 'utf-8');
+    } catch (_) {}
+  }
+
+  async function ensureCustomersTableInMySql(): Promise<boolean> {
+    const createRes = await executeRealMySqlQuery(`
+      CREATE TABLE IF NOT EXISTS customers (
+        id VARCHAR(64) PRIMARY KEY,
+        tenant_slug VARCHAR(64) NOT NULL DEFAULT 'default',
+        name VARCHAR(150) NOT NULL,
+        phone VARCHAR(50),
+        email VARCHAR(150),
+        address TEXT,
+        city VARCHAR(120),
+        detail_note TEXT,
+        member_number VARCHAR(100),
+        barcode VARCHAR(100),
+        points INT DEFAULT 0,
+        stamps INT DEFAULT 0,
+        tier VARCHAR(50) DEFAULT 'Bronze',
+        total_spend DECIMAL(15,2) DEFAULT 0.00,
+        orders_count INT DEFAULT 0,
+        status VARCHAR(20) DEFAULT 'active',
+        pin VARCHAR(150),
+        notes TEXT,
+        latitude DECIMAL(11,7) DEFAULT NULL,
+        longitude DECIMAL(11,7) DEFAULT NULL,
+        maps_url TEXT,
+        joined_date VARCHAR(64),
+        last_order_date VARCHAR(64),
+        last_login VARCHAR(100),
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        INDEX idx_cust_tenant (tenant_slug),
+        INDEX idx_cust_phone (phone),
+        INDEX idx_cust_email (email)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    `);
+    if (!createRes.ok) return false;
+
+    const alterStatements = [
+      'ALTER TABLE customers ADD COLUMN city VARCHAR(120)',
+      'ALTER TABLE customers ADD COLUMN detail_note TEXT',
+      'ALTER TABLE customers ADD COLUMN member_number VARCHAR(100)',
+      'ALTER TABLE customers ADD COLUMN barcode VARCHAR(100)',
+      'ALTER TABLE customers ADD COLUMN stamps INT DEFAULT 0',
+      'ALTER TABLE customers ADD COLUMN orders_count INT DEFAULT 0',
+      "ALTER TABLE customers ADD COLUMN status VARCHAR(20) DEFAULT 'active'",
+      'ALTER TABLE customers ADD COLUMN pin VARCHAR(150)',
+      'ALTER TABLE customers ADD COLUMN notes TEXT',
+      'ALTER TABLE customers ADD COLUMN latitude DECIMAL(11,7) DEFAULT NULL',
+      'ALTER TABLE customers ADD COLUMN longitude DECIMAL(11,7) DEFAULT NULL',
+      'ALTER TABLE customers ADD COLUMN maps_url TEXT',
+      'ALTER TABLE customers ADD COLUMN joined_date VARCHAR(64)',
+      'ALTER TABLE customers ADD COLUMN last_order_date VARCHAR(64)',
+      'ALTER TABLE customers ADD COLUMN last_login VARCHAR(100)',
+    ];
+    for (const stmt of alterStatements) {
+      await executeRealMySqlQuery(stmt).catch(() => {});
+    }
+    return true;
+  }
+
+  function sanitizeCustomerRowForClient(row: any) {
+    const cleanPhone = String(row.phone || '');
+    const lat = row.latitude !== null && row.latitude !== undefined && row.latitude !== '' ? Number(row.latitude) : undefined;
+    const lng = row.longitude !== null && row.longitude !== undefined && row.longitude !== '' ? Number(row.longitude) : undefined;
+    const detailNote = row.detail_note ?? row.detailNote ?? row.notes ?? '';
+
+    return {
+      id: row.id,
+      name: row.name || '',
+      phone: cleanPhone,
+      email: row.email || '',
+      memberNumber: row.member_number || row.memberNumber || `LK-${new Date().getFullYear()}-${String(row.id || '').slice(-4)}`,
+      barcode: row.barcode || cleanPhone.replace(/\D/g, '').slice(-8) || '00000000',
+      points: Number(row.points || 0),
+      stamps: Number(row.stamps || 0),
+      tier: (row.tier || 'Bronze') as 'Bronze' | 'Silver' | 'Gold' | 'Platinum',
+      joinedDate:
+        row.joined_date ||
+        row.joinedDate ||
+        (row.created_at ? new Intl.DateTimeFormat('id-ID', { month: 'long', year: 'numeric' }).format(new Date(row.created_at)) : 'Member'),
+      address: row.address || '',
+      city: row.city || '',
+      detailNote,
+      notes: row.notes ?? detailNote,
+      totalSpent: Number(row.total_spend ?? row.totalSpent ?? 0),
+      ordersCount: Number(row.orders_count ?? row.ordersCount ?? 0),
+      lastOrderDate: row.last_order_date || row.lastOrderDate || undefined,
+      status: (row.status || 'active') as 'active' | 'inactive',
+      isRegistered: true,
+      latitude: Number.isFinite(lat) ? lat : undefined,
+      longitude: Number.isFinite(lng) ? lng : undefined,
+      mapsUrl: row.maps_url || row.mapsUrl || undefined,
+      createdAt: row.created_at ? new Date(row.created_at).toISOString() : (row.createdAt || undefined),
+      lastLogin: row.last_login || row.lastLogin || undefined,
+      updatedAt: row.updated_at ? new Date(row.updated_at).toISOString() : (row.updatedAt || undefined),
+    };
+  }
+
+  async function loadCustomerRows(tenantSlug: string): Promise<{ source: 'mysql' | 'server_file'; rows: any[] }> {
+    const slug = (tenantSlug || 'default').toLowerCase().trim() || 'default';
+    const mysqlReady = await ensureCustomersTableInMySql();
+
+    if (mysqlReady) {
+      const res = await executeRealMySqlQuery<any[]>(
+        'SELECT * FROM customers WHERE tenant_slug = ? ORDER BY updated_at DESC, created_at DESC',
+        [slug]
+      );
+      if (res.ok) {
+        return { source: 'mysql', rows: res.rows || [] };
+      }
+    }
+
+    const fallbackMap = readCustomersFallbackFile();
+    return {
+      source: 'server_file',
+      rows: Array.isArray(fallbackMap[slug]) ? fallbackMap[slug] : [],
+    };
+  }
+
+  function matchCustomerRowByQuery(row: any, rawQuery: string): boolean {
+    const q = String(rawQuery || '').trim();
+    if (!q) return false;
+    const lowerQ = q.toLowerCase();
+    const normPhoneQ = normalizeCustomerPhoneServer(q);
+
+    const rowEmail = String(row.email || '').trim().toLowerCase();
+    const rowMember = String(row.member_number || row.memberNumber || '').trim().toLowerCase();
+    const rowId = String(row.id || '').trim().toLowerCase();
+    const rowPhoneNorm = normalizeCustomerPhoneServer(row.phone);
+
+    if (rowEmail && rowEmail === lowerQ) return true;
+    if (rowMember && rowMember === lowerQ) return true;
+    if (rowId && rowId === lowerQ) return true;
+    if (normPhoneQ.length >= 8 && rowPhoneNorm === normPhoneQ) return true;
+    return false;
+  }
+
+  // GET /api/mysql/customers - Ambil daftar pelanggan / member
+  app.get('/api/mysql/customers', async (req, res) => {
+    try {
+      const tenantSlug = String(req.query.tenantSlug || req.headers['x-tenant-slug'] || 'default').toLowerCase().trim() || 'default';
+      const { source, rows } = await loadCustomerRows(tenantSlug);
+      const customers = rows.map(sanitizeCustomerRowForClient);
+      res.json({ success: true, source, count: customers.length, customers });
+    } catch (err: any) {
+      res.status(500).json({ success: false, message: err.message, customers: [] });
+    }
+  });
+
+  // GET /api/mysql/customers/lookup - Cari pelanggan lama berdasarkan No. HP / Email / Nomor Member
+  app.get('/api/mysql/customers/lookup', async (req, res) => {
+    try {
+      const tenantSlug = String(req.query.tenantSlug || req.headers['x-tenant-slug'] || 'default').toLowerCase().trim() || 'default';
+      const query = String(req.query.query || req.query.phone || req.query.email || '').trim();
+      if (!query) {
+        return res.json({ success: true, found: false, customer: null });
+      }
+      const { source, rows } = await loadCustomerRows(tenantSlug);
+      const matched = rows.find((r) => matchCustomerRowByQuery(r, query));
+      if (!matched) {
+        return res.json({ success: true, source, found: false, customer: null });
+      }
+      return res.json({
+        success: true,
+        source,
+        found: true,
+        customer: sanitizeCustomerRowForClient(matched),
+      });
+    } catch (err: any) {
+      res.status(500).json({ success: false, found: false, message: err.message });
+    }
+  });
+
+  // POST /api/mysql/customers - Simpan / perbarui data pelanggan atau daftar pelanggan
+  app.post('/api/mysql/customers', async (req, res) => {
+    try {
+      const { customer, customers: bodyCustomers, tenantSlug: rawSlug } = req.body || {};
+      const tenantSlug = String(rawSlug || req.headers['x-tenant-slug'] || 'default').toLowerCase().trim() || 'default';
+      const incomingList: any[] = Array.isArray(bodyCustomers)
+        ? bodyCustomers
+        : (customer ? [customer] : []);
+
+      if (incomingList.length === 0) {
+        return res.status(400).json({ success: false, message: 'Data pelanggan tidak boleh kosong.' });
+      }
+
+      const mysqlReady = await ensureCustomersTableInMySql();
+      const savedClients: any[] = [];
+
+      if (mysqlReady) {
+        for (const c of incomingList) {
+          if (!c || (!c.name && !c.phone && !c.email)) continue;
+          const normPhone = normalizeCustomerPhoneServer(c.phone);
+          const cleanEmail = String(c.email || '').trim().toLowerCase();
+          const candidateId = c.id || (normPhone ? `cust_${normPhone}` : `cust_${Date.now()}`);
+
+          const existingRes = await executeRealMySqlQuery<any[]>(
+            'SELECT * FROM customers WHERE tenant_slug = ? AND (id = ? OR (? <> "" AND REPLACE(REPLACE(REPLACE(phone, "-", ""), " ", ""), "+", "") IN (?, ?)) OR (? <> "" AND LOWER(email) = ?)) LIMIT 1',
+            [
+              tenantSlug,
+              candidateId,
+              normPhone,
+              normPhone,
+              normPhone.startsWith('0') ? '62' + normPhone.slice(1) : normPhone,
+              cleanEmail,
+              cleanEmail,
+            ]
+          );
+          const existing = existingRes.ok && existingRes.rows?.[0] ? existingRes.rows[0] : null;
+          const finalId = existing?.id || candidateId;
+          const finalPin = String(c.pin || c.password || existing?.pin || '').trim();
+
+          await executeRealMySqlQuery(
+            `INSERT INTO customers (
+              id, tenant_slug, name, phone, email, address, city, detail_note, member_number, barcode,
+              points, stamps, tier, total_spend, orders_count, status, pin, notes,
+              latitude, longitude, maps_url, joined_date, last_order_date, last_login
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON DUPLICATE KEY UPDATE
+              name = COALESCE(NULLIF(VALUES(name), ''), name),
+              phone = COALESCE(NULLIF(VALUES(phone), ''), phone),
+              email = COALESCE(NULLIF(VALUES(email), ''), email),
+              address = VALUES(address),
+              city = VALUES(city),
+              detail_note = VALUES(detail_note),
+              member_number = COALESCE(NULLIF(VALUES(member_number), ''), member_number),
+              barcode = COALESCE(NULLIF(VALUES(barcode), ''), barcode),
+              points = VALUES(points),
+              stamps = VALUES(stamps),
+              tier = VALUES(tier),
+              total_spend = VALUES(total_spend),
+              orders_count = VALUES(orders_count),
+              status = VALUES(status),
+              pin = COALESCE(NULLIF(VALUES(pin), ''), pin),
+              notes = VALUES(notes),
+              latitude = COALESCE(VALUES(latitude), latitude),
+              longitude = COALESCE(VALUES(longitude), longitude),
+              maps_url = COALESCE(NULLIF(VALUES(maps_url), ''), maps_url),
+              last_order_date = COALESCE(NULLIF(VALUES(last_order_date), ''), last_order_date),
+              last_login = COALESCE(NULLIF(VALUES(last_login), ''), last_login)`,
+            [
+              finalId,
+              tenantSlug,
+              c.name || existing?.name || 'Pelanggan',
+              normPhone || c.phone || existing?.phone || '',
+              c.email ?? existing?.email ?? '',
+              c.address ?? existing?.address ?? '',
+              c.city ?? existing?.city ?? '',
+              c.detailNote ?? c.notes ?? existing?.detail_note ?? '',
+              c.memberNumber || existing?.member_number || `LK-${new Date().getFullYear()}-${String(Math.floor(1000 + Math.random() * 9000))}`,
+              c.barcode || existing?.barcode || (normPhone ? normPhone.slice(-8) : '00000000'),
+              Number(c.points ?? existing?.points ?? 0),
+              Number(c.stamps ?? existing?.stamps ?? 0),
+              c.tier || existing?.tier || 'Bronze',
+              Number(c.totalSpent ?? c.totalSpend ?? existing?.total_spend ?? 0),
+              Number(c.ordersCount ?? existing?.orders_count ?? 0),
+              c.status || existing?.status || 'active',
+              finalPin,
+              c.notes ?? c.detailNote ?? existing?.notes ?? '',
+              c.latitude ?? existing?.latitude ?? null,
+              c.longitude ?? existing?.longitude ?? null,
+              c.mapsUrl ?? existing?.maps_url ?? '',
+              c.joinedDate || existing?.joined_date || new Intl.DateTimeFormat('id-ID', { month: 'long', year: 'numeric' }).format(new Date()),
+              c.lastOrderDate || existing?.last_order_date || '',
+              c.lastLogin || existing?.last_login || '',
+            ]
+          );
+
+          const refreshed = await executeRealMySqlQuery<any[]>(
+            'SELECT * FROM customers WHERE id = ? AND tenant_slug = ? LIMIT 1',
+            [finalId, tenantSlug]
+          );
+          if (refreshed.ok && refreshed.rows?.[0]) {
+            savedClients.push(sanitizeCustomerRowForClient(refreshed.rows[0]));
+          }
+        }
+
+        return res.json({
+          success: true,
+          source: 'mysql',
+          customer: savedClients[0] || null,
+          customers: savedClients,
+        });
+      }
+
+      // Fallback file server (jika MySQL sedang offline)
+      const fallbackMap = readCustomersFallbackFile();
+      const list = Array.isArray(fallbackMap[tenantSlug]) ? fallbackMap[tenantSlug] : [];
+
+      for (const c of incomingList) {
+        if (!c || (!c.name && !c.phone && !c.email)) continue;
+        const normPhone = normalizeCustomerPhoneServer(c.phone);
+        const cleanEmail = String(c.email || '').trim().toLowerCase();
+        const candidateId = c.id || (normPhone ? `cust_${normPhone}` : `cust_${Date.now()}`);
+
+        const idx = list.findIndex((row: any) => {
+          if (row.id === candidateId) return true;
+          if (normPhone && normalizeCustomerPhoneServer(row.phone) === normPhone) return true;
+          if (cleanEmail && String(row.email || '').trim().toLowerCase() === cleanEmail) return true;
+          return false;
+        });
+
+        const prev = idx >= 0 ? list[idx] : {};
+        const record = {
+          ...prev,
+          id: prev.id || candidateId,
+          tenant_slug: tenantSlug,
+          name: c.name ?? prev.name ?? 'Pelanggan',
+          phone: normPhone || c.phone || prev.phone || '',
+          email: c.email ?? prev.email ?? '',
+          address: c.address ?? prev.address ?? '',
+          city: c.city ?? prev.city ?? '',
+          detail_note: c.detailNote ?? c.notes ?? prev.detail_note ?? '',
+          member_number: c.memberNumber || prev.member_number || `LK-${new Date().getFullYear()}-${String(Math.floor(1000 + Math.random() * 9000))}`,
+          barcode: c.barcode || prev.barcode || (normPhone ? normPhone.slice(-8) : '00000000'),
+          points: Number(c.points ?? prev.points ?? 0),
+          stamps: Number(c.stamps ?? prev.stamps ?? 0),
+          tier: c.tier || prev.tier || 'Bronze',
+          total_spend: Number(c.totalSpent ?? c.totalSpend ?? prev.total_spend ?? 0),
+          orders_count: Number(c.ordersCount ?? prev.orders_count ?? 0),
+          status: c.status || prev.status || 'active',
+          pin: String(c.pin || c.password || prev.pin || '').trim(),
+          notes: c.notes ?? c.detailNote ?? prev.notes ?? '',
+          latitude: c.latitude ?? prev.latitude ?? null,
+          longitude: c.longitude ?? prev.longitude ?? null,
+          maps_url: c.mapsUrl ?? prev.maps_url ?? '',
+          joined_date: c.joinedDate || prev.joined_date || new Intl.DateTimeFormat('id-ID', { month: 'long', year: 'numeric' }).format(new Date()),
+          last_order_date: c.lastOrderDate || prev.last_order_date || '',
+          last_login: c.lastLogin || prev.last_login || '',
+          updated_at: new Date().toISOString(),
+        };
+
+        if (idx >= 0) {
+          list[idx] = record;
+        } else {
+          list.unshift(record);
+        }
+        savedClients.push(sanitizeCustomerRowForClient(record));
+      }
+
+      fallbackMap[tenantSlug] = list;
+      writeCustomersFallbackFile(fallbackMap);
+
+      return res.json({
+        success: true,
+        source: 'server_file',
+        customer: savedClients[0] || null,
+        customers: savedClients,
+      });
+    } catch (err: any) {
+      res.status(500).json({ success: false, message: err.message });
+    }
+  });
+
+  // POST /api/mysql/customers/login - Verifikasi login akun pelanggan terhadap MySQL / fallback
+  app.post('/api/mysql/customers/login', async (req, res) => {
+    try {
+      const { tenantSlug: rawSlug, identifier, password, pin } = req.body || {};
+      const tenantSlug = String(rawSlug || req.headers['x-tenant-slug'] || 'default').toLowerCase().trim() || 'default';
+      const cleanId = String(identifier || '').trim();
+      const cleanPass = String(password ?? pin ?? '').trim();
+
+      if (!cleanId || !cleanPass) {
+        return res.status(400).json({ success: false, message: 'Harap masukkan No. HP / Email dan Password.' });
+      }
+
+      const { source, rows } = await loadCustomerRows(tenantSlug);
+      const matched = rows.find((r) => matchCustomerRowByQuery(r, cleanId));
+
+      if (!matched) {
+        return res.status(404).json({
+          success: false,
+          notFound: true,
+          source,
+          message: 'Akun pelanggan tidak ditemukan di database.',
+        });
+      }
+
+      const savedPin = String(matched.pin || matched.password || '').trim();
+      if (!savedPin) {
+        return res.status(401).json({
+          success: false,
+          wrongPassword: true,
+          source,
+          message: 'Akun member ini belum memiliki Password/PIN. Silakan klik tab "Daftar Akun Baru" menggunakan nomor HP ini untuk mengaktifkan PIN login.',
+        });
+      }
+      if (savedPin !== cleanPass) {
+        return res.status(401).json({
+          success: false,
+          wrongPassword: true,
+          source,
+          message: 'Password atau PIN salah.',
+        });
+      }
+
+      const nowIso = new Date().toISOString();
+      if (source === 'mysql') {
+        await executeRealMySqlQuery('UPDATE customers SET last_login = ? WHERE id = ?', [nowIso, matched.id]).catch(() => {});
+      } else {
+        const fallbackMap = readCustomersFallbackFile();
+        if (Array.isArray(fallbackMap[tenantSlug])) {
+          const idx = fallbackMap[tenantSlug].findIndex((r: any) => r.id === matched.id);
+          if (idx >= 0) {
+            fallbackMap[tenantSlug][idx].last_login = nowIso;
+            writeCustomersFallbackFile(fallbackMap);
+          }
+        }
+      }
+
+      return res.json({
+        success: true,
+        source,
+        customer: {
+          ...sanitizeCustomerRowForClient(matched),
+          lastLogin: nowIso,
+        },
+      });
+    } catch (err: any) {
+      return res.status(500).json({ success: false, message: err.message });
+    }
+  });
+
+  // DELETE /api/mysql/customers/:id - Hapus pelanggan dari MySQL
+  app.delete('/api/mysql/customers/:id', async (req, res) => {
+    try {
+      const { id } = req.params;
+      const tenantSlug = String(req.query.tenantSlug || req.headers['x-tenant-slug'] || 'default').toLowerCase().trim() || 'default';
+      const mysqlReady = await ensureCustomersTableInMySql();
+
+      if (mysqlReady) {
+        const delRes = await executeRealMySqlQuery(
+          'DELETE FROM customers WHERE id = ? AND tenant_slug = ?',
+          [id, tenantSlug]
+        );
+        if (delRes.ok) {
+          return res.json({ success: true, source: 'mysql' });
+        }
+      }
+
+      const fallbackMap = readCustomersFallbackFile();
+      if (Array.isArray(fallbackMap[tenantSlug])) {
+        fallbackMap[tenantSlug] = fallbackMap[tenantSlug].filter((r: any) => r.id !== id);
+        writeCustomersFallbackFile(fallbackMap);
+      }
+      return res.json({ success: true, source: 'server_file' });
+    } catch (err: any) {
+      res.status(500).json({ success: false, message: err.message });
     }
   });
 

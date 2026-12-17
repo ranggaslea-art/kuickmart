@@ -101,7 +101,27 @@
         },
         "city": {
           "type": "string",
-          "description": "Kota tempat tinggal pelanggan"
+          "description": "Kota atau kecamatan tempat tinggal pelanggan"
+        },
+        "detailNote": {
+          "type": "string",
+          "description": "Patokan lokasi atau catatan pengiriman pelanggan"
+        },
+        "notes": {
+          "type": "string",
+          "description": "Catatan pelanggan"
+        },
+        "latitude": {
+          "type": "number",
+          "description": "Koordinat latitude alamat pelanggan"
+        },
+        "longitude": {
+          "type": "number",
+          "description": "Koordinat longitude alamat pelanggan"
+        },
+        "mapsUrl": {
+          "type": "string",
+          "description": "Tautan Google Maps lokasi pelanggan"
         },
         "createdAt": {
           "type": "string",
@@ -110,6 +130,10 @@
         "lastLogin": {
           "type": "string",
           "description": "Waktu terakhir login"
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Waktu pembaruan profil pelanggan"
         }
       },
       "required": ["id", "name", "phone", "memberNumber"]

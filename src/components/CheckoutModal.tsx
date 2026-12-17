@@ -26,7 +26,9 @@ import {
   Zap,
   Check,
   Truck,
-  Package
+  Package,
+  UserCheck,
+  Search
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { 
@@ -43,7 +45,16 @@ import {
 import { INITIAL_EXPEDITION_SERVICES } from '../data/mockData';
 import { formatRupiah, generateOrderNumber } from '../utils/formatters';
 import { loadStoreTenantConfig, getStoreSlugFromUrl } from '../utils/tenantHelper';
-import { openStoreOrderWhatsApp, extractWhatsAppNumber, getStoreOrderWhatsAppNumber } from '../utils/whatsappHelper';
+import { openStoreOrderWhatsApp } from '../utils/whatsappHelper';
+import {
+  addressToMemberPatch,
+  createBlankGuestAddress,
+  findExistingCustomerAccount,
+  isDummyPlaceholderAddress,
+  memberToAddress,
+  mergeMemberProfile,
+  normalizeCustomerPhone,
+} from '../utils/customerAccountSync';
 
 export const EXPEDITION_SERVICES: ExpeditionServiceOption[] = INITIAL_EXPEDITION_SERVICES;
 
@@ -60,6 +71,8 @@ interface CheckoutModalProps {
   appliedVoucher: Voucher | null;
   usePoints: boolean;
   member: MemberProfile;
+  customers?: MemberProfile[];
+  onSyncMemberProfile?: (updatedMember: MemberProfile) => void;
   onOrderCreated: (order: Order) => void;
   couriers?: CourierInfo[];
   visitorId?: string;
@@ -80,6 +93,8 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   appliedVoucher,
   usePoints,
   member,
+  customers = [],
+  onSyncMemberProfile,
   onOrderCreated,
   couriers,
   visitorId,
@@ -88,6 +103,15 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
 }) => {
   const [deliverySlot, setDeliverySlot] = useState('Instan 30 Menit');
   const [pickupSlot, setPickupSlot] = useState('15 Menit Lagi (Siap Ambil)');
+  const [returningLookupQuery, setReturningLookupQuery] = useState('');
+  const [isSearchingOldCustomer, setIsSearchingOldCustomer] = useState(false);
+  const [returningLookupNotice, setReturningLookupNotice] = useState<{
+    type: 'found' | 'error' | 'applied';
+    message: string;
+    customer?: MemberProfile;
+  } | null>(null);
+  const [appliedReturningCustomer, setAppliedReturningCustomer] = useState<MemberProfile | null>(null);
+  const syncMemberDebounceRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Dynamic active expedition list configured via Admin Tools (synced across devices & MySQL)
   const activeExpeditions: ExpeditionServiceOption[] = React.useMemo(() => {
@@ -193,6 +217,157 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     return null;
   });
 
+  // Sinkronkan otomatis data Akun Pelanggan -> Checkout saat modal dibuka atau status member berubah
+  useEffect(() => {
+    if (!isOpen) return;
+
+    if (member?.isRegistered) {
+      setAppliedReturningCustomer(null);
+      setReturningLookupNotice(null);
+      const baseExisting = isDummyPlaceholderAddress(currentAddress) ? null : currentAddress;
+      const syncedAddr = memberToAddress(member, baseExisting);
+
+      const isDifferent =
+        currentAddress.recipientName !== syncedAddr.recipientName ||
+        currentAddress.phone !== syncedAddr.phone ||
+        currentAddress.city !== syncedAddr.city ||
+        currentAddress.fullAddress !== syncedAddr.fullAddress ||
+        (currentAddress.detailNote || '') !== (syncedAddr.detailNote || '');
+
+      if (isDifferent || isDummyPlaceholderAddress(currentAddress)) {
+        onSelectAddress(syncedAddr);
+      }
+
+      if (syncedAddr.latitude && syncedAddr.longitude) {
+        setRecordedLocation({
+          latitude: syncedAddr.latitude,
+          longitude: syncedAddr.longitude,
+          accuracy: syncedAddr.accuracy,
+          mapsUrl: syncedAddr.mapsUrl || `https://www.google.com/maps?q=${syncedAddr.latitude},${syncedAddr.longitude}`,
+          recordedAt: syncedAddr.recordedAt || new Date().toLocaleString('id-ID'),
+          addressText: syncedAddr.fullAddress,
+        });
+      }
+    } else if (!appliedReturningCustomer && isDummyPlaceholderAddress(currentAddress)) {
+      onSelectAddress(createBlankGuestAddress());
+    }
+  }, [
+    isOpen,
+    member?.isRegistered,
+    member?.id,
+    member?.name,
+    member?.phone,
+    member?.city,
+    member?.address,
+    member?.detailNote,
+    member?.notes,
+    member?.latitude,
+    member?.longitude,
+  ]);
+
+  // Bersihkan timer debounce sync saat unmount
+  useEffect(() => {
+    return () => {
+      if (syncMemberDebounceRef.current) {
+        clearTimeout(syncMemberDebounceRef.current);
+      }
+    };
+  }, []);
+
+  const applyCustomerAccountToCheckout = (cust: MemberProfile, activateSession: boolean = true) => {
+    const syncedAddr = memberToAddress(cust, isDummyPlaceholderAddress(currentAddress) ? null : currentAddress);
+    onSelectAddress(syncedAddr);
+    if (syncedAddr.latitude && syncedAddr.longitude) {
+      setRecordedLocation({
+        latitude: syncedAddr.latitude,
+        longitude: syncedAddr.longitude,
+        accuracy: syncedAddr.accuracy,
+        mapsUrl: syncedAddr.mapsUrl || `https://www.google.com/maps?q=${syncedAddr.latitude},${syncedAddr.longitude}`,
+        recordedAt: syncedAddr.recordedAt || new Date().toLocaleString('id-ID'),
+        addressText: syncedAddr.fullAddress,
+      });
+    }
+    setAppliedReturningCustomer(cust);
+    if (activateSession && onSyncMemberProfile) {
+      onSyncMemberProfile({ ...cust, isRegistered: true });
+    }
+    setReturningLookupNotice({
+      type: 'applied',
+      message: `Data pelanggan lama "${cust.name}" (${cust.phone}) berhasil diambil dari Akun Pelanggan.`,
+      customer: cust,
+    });
+  };
+
+  const handleLookupReturningCustomer = async (overrideQuery?: string) => {
+    const q = (overrideQuery ?? returningLookupQuery).trim();
+    if (!q) {
+      setReturningLookupNotice({
+        type: 'error',
+        message: 'Masukkan No. WhatsApp/HP, Email, atau Nomor Member pelanggan lama terlebih dahulu.',
+      });
+      return;
+    }
+    setIsSearchingOldCustomer(true);
+    setReturningLookupNotice(null);
+    try {
+      const slug = getStoreSlugFromUrl();
+      const found = await findExistingCustomerAccount(q, slug, customers);
+      if (found) {
+        applyCustomerAccountToCheckout(found, true);
+      } else {
+        setReturningLookupNotice({
+          type: 'error',
+          message: 'Data akun pelanggan dengan No. HP / Email tersebut belum ditemukan.',
+        });
+      }
+    } finally {
+      setIsSearchingOldCustomer(false);
+    }
+  };
+
+  // Update alamat Checkout sekaligus menyinkronkan ke Akun Pelanggan (dua arah)
+  const handleCheckoutAddressChange = (updatedAddr: Address) => {
+    onSelectAddress(updatedAddr);
+    const activeCust = member?.isRegistered ? member : appliedReturningCustomer;
+    if (activeCust && onSyncMemberProfile) {
+      if (syncMemberDebounceRef.current) {
+        clearTimeout(syncMemberDebounceRef.current);
+      }
+      syncMemberDebounceRef.current = setTimeout(() => {
+        const patch = addressToMemberPatch(updatedAddr);
+        const nextMember = mergeMemberProfile(activeCust, patch);
+        onSyncMemberProfile(nextMember);
+      }, 650);
+    } else if (!member?.isRegistered) {
+      // Deteksi otomatis jika pelanggan lama mengetik No. HP yang sudah terdaftar (in-memory, Firestore, atau MySQL)
+      const normPhone = normalizeCustomerPhone(updatedAddr.phone);
+      if (normPhone.length >= 10) {
+        const localMatch = customers.find((c) => normalizeCustomerPhone(c.phone) === normPhone);
+        if (localMatch && (!returningLookupNotice || returningLookupNotice.customer?.id !== localMatch.id)) {
+          setReturningLookupNotice({
+            type: 'found',
+            message: `Pelanggan lama terdeteksi: ${localMatch.name} (${localMatch.memberNumber})`,
+            customer: localMatch,
+          });
+        } else if (!localMatch) {
+          if (syncMemberDebounceRef.current) {
+            clearTimeout(syncMemberDebounceRef.current);
+          }
+          syncMemberDebounceRef.current = setTimeout(async () => {
+            const found = await findExistingCustomerAccount(normPhone, getStoreSlugFromUrl(), customers);
+            if (found) {
+              setReturningLookupNotice({
+                type: 'found',
+                message: `Pelanggan lama terdeteksi: ${found.name} (${found.memberNumber})`,
+                customer: found,
+              });
+            }
+          }, 500);
+        }
+      }
+    }
+  };
+
   const activateGoogleMapsAndRecordLocation = (targetAddress?: Address) => {
     setIsLocating(true);
     setLocationError(null);
@@ -213,7 +388,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
         addressText: addrToUpdate.fullAddress,
       };
       setRecordedLocation(loc);
-      onSelectAddress({
+      handleCheckoutAddressChange({
         ...addrToUpdate,
         latitude: fallbackLat,
         longitude: fallbackLng,
@@ -259,7 +434,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
         };
         setRecordedLocation(loc);
 
-        onSelectAddress({
+        handleCheckoutAddressChange({
           ...addrToUpdate,
           latitude: lat,
           longitude: lng,
@@ -286,7 +461,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
         };
         setRecordedLocation(loc);
 
-        onSelectAddress({
+        handleCheckoutAddressChange({
           ...addrToUpdate,
           latitude: fallbackLat,
           longitude: fallbackLng,
@@ -362,7 +537,15 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   const total = Math.max(0, subtotal + deliveryFee - voucherDiscount - pointsDeduction);
   const pointsEarned = Math.round(subtotal * 0.01);
 
-  const customerPhoneRaw = (member?.phone || currentAddress?.phone || '081234567890').replace(/\D/g, '') || '081234567890';
+  const activeCustomerAccount = member?.isRegistered ? member : appliedReturningCustomer;
+  const resolvedCustomerName =
+    (activeCustomerAccount?.name || currentAddress?.recipientName || '').trim();
+  const resolvedCustomerPhone =
+    (activeCustomerAccount?.phone || currentAddress?.phone || '').trim();
+  const resolvedCustomerEmail =
+    (activeCustomerAccount?.email || '').trim();
+
+  const customerPhoneRaw = (resolvedCustomerPhone || '081234567890').replace(/\D/g, '') || '081234567890';
   // Virtual Account Numbers (connected to DOKU Jokul Direct API with fallback)
   const vaNumbers: Record<string, string> = {
     bca_va: dokuPaymentData?.bank === 'bca' && dokuPaymentData.vaNumber ? dokuPaymentData.vaNumber : '80777 ' + customerPhoneRaw,
@@ -394,9 +577,9 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
           bank,
           invoiceNumber: invNum,
           amount: total,
-          customerName: member.name || currentAddress.recipientName || `Pelanggan ${storeDisplayName}`,
-          customerEmail: member.email || `customer@${currentSlug || 'toko'}.id`,
-          customerPhone: member.phone || currentAddress.phone || '081234567890',
+          customerName: resolvedCustomerName || currentAddress.recipientName || `Pelanggan ${storeDisplayName}`,
+          customerEmail: resolvedCustomerEmail || `customer@${currentSlug || 'toko'}.id`,
+          customerPhone: resolvedCustomerPhone || currentAddress.phone || '081234567890',
           storeSlug: currentSlug,
           merchantName: storeDisplayName,
         }),
@@ -514,9 +697,15 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
           cost: safeSelectedExpedition.cost || 11000,
           trackingNumber: undefined, // Resi resmi diterbitkan oleh pihak agen ekspedisi saat paket diserahkan, bukan auto-generate dari sistem lapakoke.com
         } : undefined,
-        customerId: member?.isRegistered ? member.id : (visitorId || 'guest'),
-        customerName: member?.isRegistered ? member.name : (currentAddress?.recipientName || 'Pelanggan Tamu'),
-        customerPhone: member?.isRegistered ? member.phone : (currentAddress?.phone || ''),
+        customerId: activeCustomerAccount ? activeCustomerAccount.id : (visitorId || 'guest'),
+        customerName:
+          currentAddress?.recipientName?.trim() ||
+          activeCustomerAccount?.name ||
+          'Pelanggan Tamu',
+        customerPhone:
+          currentAddress?.phone?.trim() ||
+          activeCustomerAccount?.phone ||
+          '',
         deviceSessionId: visitorId,
         address: effectiveDeliveryType !== 'pickup' ? {
           ...currentAddress,
@@ -710,24 +899,115 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
 
         {/* Modal Body */}
         <div className="p-5 max-h-[75vh] overflow-y-auto space-y-5">
-          {/* Member Login / Sign Up Prompt Banner */}
-          {!member?.isRegistered && (
-            <div className="p-3 bg-amber-50 border border-amber-200 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs text-amber-950 animate-in fade-in">
-              <div className="flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-amber-600 shrink-0" />
-                <span>
-                  Belum masuk akun? <strong>Daftar gratis</strong> untuk kumpulkan poin & potongan voucher belanja!
-                </span>
+          {/* Member Sync Status OR Returning Customer Lookup Banner */}
+          {activeCustomerAccount ? (
+            <div className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs text-emerald-950 animate-in fade-in">
+              <div className="flex items-start gap-2.5 min-w-0">
+                <UserCheck className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                <div className="min-w-0">
+                  <div className="font-black text-emerald-950 flex flex-wrap items-center gap-1.5">
+                    <span>Data Pelanggan dari Akun Member</span>
+                    <span className="font-mono text-[10px] bg-emerald-200/70 text-emerald-900 px-1.5 py-0.5 rounded">
+                      {activeCustomerAccount.memberNumber}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-emerald-800 mt-0.5 truncate">
+                    <strong>{activeCustomerAccount.name}</strong> • {activeCustomerAccount.phone || '-'}
+                    {activeCustomerAccount.email ? ` • ${activeCustomerAccount.email}` : ''}
+                  </p>
+                </div>
               </div>
               <button
                 type="button"
-                onClick={() => {
-                  if (onOpenCustomerAuth) onOpenCustomerAuth('signin');
-                }}
-                className="px-3 py-1 bg-amber-500 hover:bg-amber-600 text-stone-950 font-black rounded-xl text-[11px] shrink-0 cursor-pointer shadow-xs transition-all self-end sm:self-auto"
+                onClick={() => applyCustomerAccountToCheckout(activeCustomerAccount, false)}
+                className="px-3 py-1.5 bg-white hover:bg-emerald-100 border border-emerald-300 text-emerald-900 font-bold rounded-xl text-[11px] shrink-0 cursor-pointer transition-all flex items-center gap-1 self-end sm:self-auto"
+                title="Tarik ulang nama, nomor HP, kota, alamat & patokan dari data akun member"
               >
-                Masuk / Daftar Akun
+                <RefreshCw className="w-3 h-3" />
+                <span>Sinkronkan dari Akun</span>
               </button>
+            </div>
+          ) : (
+            <div className="p-3.5 bg-amber-50 border border-amber-200 rounded-2xl space-y-2.5 text-xs text-amber-950 animate-in fade-in">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Sparkles className="w-4 h-4 text-amber-600 shrink-0" />
+                  <span>
+                    <strong>Pelanggan Lama?</strong> Masuk akun atau masukkan No. HP / Email untuk mengisi data & alamat checkout otomatis!
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (onOpenCustomerAuth) onOpenCustomerAuth('signin');
+                  }}
+                  className="px-3 py-1.5 bg-amber-500 hover:bg-amber-600 text-stone-950 font-black rounded-xl text-[11px] shrink-0 cursor-pointer shadow-xs transition-all self-end sm:self-auto"
+                >
+                  Masuk / Daftar Akun
+                </button>
+              </div>
+
+              <div className="flex flex-col sm:flex-row gap-2">
+                <div className="relative flex-1">
+                  <Search className="w-3.5 h-3.5 text-stone-400 absolute left-3 top-2.5 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={returningLookupQuery}
+                    onChange={(e) => setReturningLookupQuery(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleLookupReturningCustomer();
+                      }
+                    }}
+                    placeholder="Cari akun lama via No. WA/HP atau Email (misal: 0812...)"
+                    className="w-full pl-8 pr-3 py-2 rounded-xl border border-amber-300 bg-white text-xs text-stone-900 focus:outline-hidden focus:border-amber-600"
+                  />
+                </div>
+                <button
+                  type="button"
+                  disabled={isSearchingOldCustomer}
+                  onClick={() => handleLookupReturningCustomer()}
+                  className="px-3.5 py-2 rounded-xl bg-stone-900 hover:bg-black text-white font-bold text-[11px] shrink-0 cursor-pointer disabled:opacity-50 flex items-center justify-center gap-1.5"
+                >
+                  {isSearchingOldCustomer ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <UserCheck className="w-3.5 h-3.5 text-amber-400" />
+                  )}
+                  <span>Ambil Data Akun</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {returningLookupNotice && returningLookupNotice.type === 'found' && returningLookupNotice.customer && !activeCustomerAccount && (
+            <div className="p-3 bg-blue-50 border border-blue-200 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-blue-950">
+              <div className="flex items-center gap-2">
+                <UserCheck className="w-4 h-4 text-blue-600 shrink-0" />
+                <span>{returningLookupNotice.message}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => applyCustomerAccountToCheckout(returningLookupNotice.customer!, true)}
+                className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-[11px] shrink-0 cursor-pointer"
+              >
+                Gunakan Data Akun Ini
+              </button>
+            </div>
+          )}
+
+          {returningLookupNotice && returningLookupNotice.type === 'error' && (
+            <div className="p-2.5 bg-red-50 border border-red-200 rounded-xl text-xs text-red-700 flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0 text-red-600" />
+              <span>{returningLookupNotice.message}</span>
+            </div>
+          )}
+
+          {returningLookupNotice && returningLookupNotice.type === 'applied' && (
+            <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded-xl text-xs text-emerald-800 flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
+              <span>{returningLookupNotice.message}</span>
             </div>
           )}
 
@@ -1041,7 +1321,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                   )}
                 </div>
 
-                {/* Form Inputs (Bisa diedit dan otomatis tersinkron ke state pesanan) */}
+                {/* Form Inputs (Bisa diedit dan otomatis tersinkron ke state pesanan & Akun Pelanggan) */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="text-[10px] font-extrabold uppercase tracking-wide text-stone-700 block mb-1">
@@ -1051,7 +1331,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                       type="text"
                       value={currentAddress.recipientName || ''}
                       onChange={(e) =>
-                        onSelectAddress({
+                        handleCheckoutAddressChange({
                           ...currentAddress,
                           recipientName: e.target.value,
                         })
@@ -1069,7 +1349,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                       type="tel"
                       value={currentAddress.phone || ''}
                       onChange={(e) =>
-                        onSelectAddress({
+                        handleCheckoutAddressChange({
                           ...currentAddress,
                           phone: e.target.value,
                         })
@@ -1088,7 +1368,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                     type="text"
                     value={currentAddress.city || ''}
                     onChange={(e) =>
-                      onSelectAddress({
+                      handleCheckoutAddressChange({
                         ...currentAddress,
                         city: e.target.value,
                       })
@@ -1106,7 +1386,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                     rows={2}
                     value={currentAddress.fullAddress || ''}
                     onChange={(e) =>
-                      onSelectAddress({
+                      handleCheckoutAddressChange({
                         ...currentAddress,
                         fullAddress: e.target.value,
                       })
@@ -1124,7 +1404,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                     type="text"
                     value={currentAddress.detailNote || currentAddress.notes || ''}
                     onChange={(e) =>
-                      onSelectAddress({
+                      handleCheckoutAddressChange({
                         ...currentAddress,
                         detailNote: e.target.value,
                         notes: e.target.value,
@@ -1176,42 +1456,88 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                   <div className="flex items-start gap-2">
                     <MapPin className="w-4 h-4 text-red-500 shrink-0 mt-0.5" />
                     <div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2 flex-wrap">
                         <span className="text-xs font-bold text-stone-900">{currentAddress.label}</span>
-                        <span className="text-[10px] text-stone-500 font-medium">({currentAddress.recipientName} - {currentAddress.phone})</span>
+                        {(currentAddress.recipientName || currentAddress.phone) && (
+                          <span className="text-[10px] text-stone-500 font-medium">
+                            ({currentAddress.recipientName || 'Nama belum diisi'} - {currentAddress.phone || 'No. HP belum diisi'})
+                          </span>
+                        )}
                       </div>
-                      <p className="text-xs text-stone-600 mt-0.5">{currentAddress.fullAddress}, {currentAddress.city}</p>
-                      {currentAddress.detailNote && (
-                        <p className="text-[11px] text-stone-500 italic mt-0.5">Catatan: {currentAddress.detailNote}</p>
+                      <p className="text-xs text-stone-600 mt-0.5">
+                        {currentAddress.fullAddress || 'Alamat lengkap belum diisi'}
+                        {currentAddress.city ? `, ${currentAddress.city}` : ''}
+                      </p>
+                      {(currentAddress.detailNote || currentAddress.notes) && (
+                        <p className="text-[11px] text-stone-500 italic mt-0.5">
+                          Patokan: {currentAddress.detailNote || currentAddress.notes}
+                        </p>
                       )}
                     </div>
                   </div>
                 </div>
 
-                {/* Form Input Cepat untuk Kurir Toko */}
+                {/* Form Input Sinkron Akun Pelanggan untuk Kurir Toko */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2 border-t border-stone-200/80">
+                  <div>
+                    <label className="text-[10px] font-bold text-stone-600 block mb-1">Nama Lengkap Penerima *</label>
+                    <input
+                      type="text"
+                      value={currentAddress.recipientName || ''}
+                      onChange={(e) => handleCheckoutAddressChange({ ...currentAddress, recipientName: e.target.value })}
+                      placeholder="Nama Penerima..."
+                      className="w-full text-xs px-2.5 py-1.5 rounded-xl border border-stone-300 bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[10px] font-bold text-stone-600 block mb-1">Nomor WA / HP Penerima *</label>
+                    <input
+                      type="tel"
+                      value={currentAddress.phone || ''}
+                      onChange={(e) => handleCheckoutAddressChange({ ...currentAddress, phone: e.target.value })}
+                      placeholder="No. HP Penerima..."
+                      className="w-full text-xs px-2.5 py-1.5 rounded-xl border border-stone-300 bg-white font-mono"
+                    />
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div>
+                    <label className="text-[10px] font-bold text-stone-600 block mb-1">Kota / Kabupaten & Kecamatan *</label>
+                    <input
+                      type="text"
+                      value={currentAddress.city || ''}
+                      onChange={(e) => handleCheckoutAddressChange({ ...currentAddress, city: e.target.value })}
+                      placeholder="Contoh: Jakarta Pusat / Bandung..."
+                      className="w-full text-xs px-2.5 py-1.5 rounded-xl border border-stone-300 bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[10px] font-bold text-stone-600 block mb-1">Patokan Lokasi (Opsional)</label>
+                    <input
+                      type="text"
+                      value={currentAddress.detailNote || currentAddress.notes || ''}
+                      onChange={(e) =>
+                        handleCheckoutAddressChange({
+                          ...currentAddress,
+                          detailNote: e.target.value,
+                          notes: e.target.value,
+                        })
+                      }
+                      placeholder="Contoh: Depan masjid / Pagar hitam..."
+                      className="w-full text-xs px-2.5 py-1.5 rounded-xl border border-stone-300 bg-white"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="text-[10px] font-bold text-stone-600 block mb-1">Alamat Lengkap Pengiriman *</label>
                   <input
                     type="text"
-                    value={currentAddress.recipientName || ''}
-                    onChange={(e) => onSelectAddress({ ...currentAddress, recipientName: e.target.value })}
-                    placeholder="Nama Penerima..."
-                    className="text-xs px-2.5 py-1.5 rounded-xl border border-stone-300 bg-white"
-                  />
-                  <input
-                    type="tel"
-                    value={currentAddress.phone || ''}
-                    onChange={(e) => onSelectAddress({ ...currentAddress, phone: e.target.value })}
-                    placeholder="No. HP Penerima..."
-                    className="text-xs px-2.5 py-1.5 rounded-xl border border-stone-300 bg-white font-mono"
+                    value={currentAddress.fullAddress || ''}
+                    onChange={(e) => handleCheckoutAddressChange({ ...currentAddress, fullAddress: e.target.value })}
+                    placeholder="Nama jalan, nomor rumah, RT/RW, kelurahan..."
+                    className="w-full text-xs px-2.5 py-1.5 rounded-xl border border-stone-300 bg-white"
                   />
                 </div>
-                <input
-                  type="text"
-                  value={currentAddress.fullAddress || ''}
-                  onChange={(e) => onSelectAddress({ ...currentAddress, fullAddress: e.target.value })}
-                  placeholder="Ubah alamat pengantaran..."
-                  className="w-full text-xs px-2.5 py-1.5 rounded-xl border border-stone-300 bg-white"
-                />
 
                 {/* Quick Address Switcher */}
                 {addresses.length > 1 && (

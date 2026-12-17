@@ -135,7 +135,22 @@ import {
   deleteStoreFromMySql,
   fetchStaffUsersFromMySql,
   saveStaffUsersToMySql,
+  fetchCustomersFromMySql,
 } from './lib/mysqlClientApi';
+import {
+  CUSTOMER_ACCOUNTS_STORAGE_KEY,
+  CUSTOMER_SESSION_STORAGE_KEY,
+  TENANT_CUSTOMERS_STORAGE_PREFIX,
+  createBlankGuestAddress,
+  findExistingCustomerAccount,
+  isDummyPlaceholderAddress,
+  memberToAddress,
+  mergeCustomerLists,
+  normalizeCustomerPhone,
+  syncCustomerEverywhere,
+  syncCustomerListToStorageAndMySql,
+} from './utils/customerAccountSync';
+import { INITIAL_CUSTOMERS } from './data/mockSupplyAndLoyalty';
 import { db } from './lib/firebase';
 import { collection, doc, setDoc, onSnapshot, getDocs, deleteDoc } from 'firebase/firestore';
 import { 
@@ -382,19 +397,15 @@ export default function App() {
     } catch {}
     return isNewStore ? [] : VOUCHERS;
   });
-  const [addresses, setAddresses] = useState<Address[]>(INITIAL_ADDRESSES);
-  const [currentAddress, setCurrentAddress] = useState<Address>(INITIAL_ADDRESSES[0]);
-  const [deliveryType, setDeliveryType] = useState<'delivery' | 'pickup' | 'expedition'>('delivery');
-
   // Member & Loyalty (Guest by default until customer signs in or registers)
   const [member, setMember] = useState<MemberProfile>(() => {
     try {
       // 1. Check active customer session first
-      const globalSession = localStorage.getItem('lapakoke_customer_session');
+      const globalSession = localStorage.getItem(CUSTOMER_SESSION_STORAGE_KEY);
       if (globalSession) {
         const parsed = JSON.parse(globalSession);
         if (parsed && typeof parsed === 'object' && parsed.id && parsed.name && parsed.name !== 'Budi Pratama') {
-          return parsed;
+          return { ...parsed, isRegistered: true };
         }
       }
       // 2. Check tenant storage
@@ -409,6 +420,34 @@ export default function App() {
     } catch {}
     return GUEST_MEMBER;
   });
+
+  // Master Data Pelanggan & Member (sinkron dengan Akun Pelanggan, Checkout, Admin & MySQL)
+  const [customers, setCustomers] = useState<MemberProfile[]>(() => {
+    try {
+      const tenantCustKey = getTenantStorageKey(TENANT_CUSTOMERS_STORAGE_PREFIX, currentSlug);
+      const saved = localStorage.getItem(tenantCustKey) || localStorage.getItem(getTenantStorageKey('kuickmart_customers', currentSlug));
+      const baseList: MemberProfile[] = saved ? JSON.parse(saved) : (isNewStore ? [] : INITIAL_CUSTOMERS);
+      const regRaw = localStorage.getItem(CUSTOMER_ACCOUNTS_STORAGE_KEY);
+      const regList: MemberProfile[] = regRaw ? JSON.parse(regRaw) : [];
+      return mergeCustomerLists(Array.isArray(baseList) ? baseList : [], Array.isArray(regList) ? regList : []);
+    } catch {
+      return isNewStore ? [] : INITIAL_CUSTOMERS;
+    }
+  });
+
+  const [addresses, setAddresses] = useState<Address[]>(() => {
+    if (member?.isRegistered) {
+      return [memberToAddress(member)];
+    }
+    return [createBlankGuestAddress()];
+  });
+  const [currentAddress, setCurrentAddress] = useState<Address>(() => {
+    if (member?.isRegistered) {
+      return memberToAddress(member);
+    }
+    return createBlankGuestAddress();
+  });
+  const [deliveryType, setDeliveryType] = useState<'delivery' | 'pickup' | 'expedition'>('delivery');
 
   // Cart State
   const [cartItems, setCartItems] = useState<CartItem[]>(() => {
@@ -542,27 +581,133 @@ export default function App() {
     setIsCustomerAuthOpen(true);
   };
 
-  const handleCustomerAuthSuccess = (authenticatedMember: MemberProfile) => {
-    setMember(authenticatedMember);
-    localStorage.setItem('lapakoke_customer_session', JSON.stringify(authenticatedMember));
-    const key = getTenantStorageKey(STORAGE_MEMBER_KEY, currentSlug);
-    localStorage.setItem(key, JSON.stringify(authenticatedMember));
-    if (authenticatedMember.address || authenticatedMember.name) {
-      setCurrentAddress(prev => ({
-        ...prev,
-        recipientName: authenticatedMember.name || prev.recipientName,
-        phone: authenticatedMember.phone || prev.phone,
-        fullAddress: authenticatedMember.address || prev.fullAddress
-      }));
+  const applyMemberToAddressState = (targetMember: MemberProfile) => {
+    setCurrentAddress((prev) => {
+      const basePrev = isDummyPlaceholderAddress(prev) ? null : prev;
+      const syncedAddr = memberToAddress(targetMember, basePrev);
+      setAddresses([syncedAddr]);
+      return syncedAddr;
+    });
+  };
+
+  const handleUpdateCustomers = (newCustomers: MemberProfile[]) => {
+    setCustomers(newCustomers);
+    syncCustomerListToStorageAndMySql(newCustomers, currentSlug).catch(() => {});
+
+    // Jika pelanggan yang sedang login ikut diubah dari Master Pelanggan, sinkronkan ke session & checkout
+    if (member?.isRegistered) {
+      const normCurrent = normalizeCustomerPhone(member.phone);
+      const updatedCurrent = newCustomers.find(
+        (c) => c.id === member.id || (normCurrent.length >= 8 && normalizeCustomerPhone(c.phone) === normCurrent)
+      );
+      if (updatedCurrent) {
+        const nextMember: MemberProfile = { ...member, ...updatedCurrent, isRegistered: true };
+        setMember(nextMember);
+        try {
+          localStorage.setItem(CUSTOMER_SESSION_STORAGE_KEY, JSON.stringify(nextMember));
+          localStorage.setItem(getTenantStorageKey(STORAGE_MEMBER_KEY, currentSlug), JSON.stringify(nextMember));
+        } catch {}
+        applyMemberToAddressState(nextMember);
+      }
     }
   };
 
+  const handleSyncMemberProfile = async (
+    updatedMember: MemberProfile,
+    options?: { updateActiveSession?: boolean }
+  ) => {
+    const updateSession = options?.updateActiveSession ?? true;
+    const normalized: MemberProfile = {
+      ...updatedMember,
+      phone: normalizeCustomerPhone(updatedMember.phone) || updatedMember.phone,
+      isRegistered: true,
+      updatedAt: new Date().toISOString(),
+    };
+
+    if (updateSession) {
+      setMember(normalized);
+      applyMemberToAddressState(normalized);
+    }
+
+    setCustomers((prev) => {
+      const merged = mergeCustomerLists(prev, [normalized]);
+      try {
+        localStorage.setItem(getTenantStorageKey(TENANT_CUSTOMERS_STORAGE_PREFIX, currentSlug), JSON.stringify(merged));
+      } catch {}
+      return merged;
+    });
+
+    await syncCustomerEverywhere(normalized, currentSlug, {
+      updateActiveSession: updateSession,
+      syncBackend: true,
+    });
+  };
+
+  const handleCustomerAuthSuccess = (authenticatedMember: MemberProfile) => {
+    const registeredMember: MemberProfile = {
+      ...authenticatedMember,
+      isRegistered: true,
+    };
+    setMember(registeredMember);
+    try {
+      localStorage.setItem(CUSTOMER_SESSION_STORAGE_KEY, JSON.stringify(registeredMember));
+      localStorage.setItem(getTenantStorageKey(STORAGE_MEMBER_KEY, currentSlug), JSON.stringify(registeredMember));
+    } catch {}
+    applyMemberToAddressState(registeredMember);
+    setCustomers((prev) => {
+      const merged = mergeCustomerLists(prev, [registeredMember]);
+      try {
+        localStorage.setItem(getTenantStorageKey(TENANT_CUSTOMERS_STORAGE_PREFIX, currentSlug), JSON.stringify(merged));
+      } catch {}
+      return merged;
+    });
+    syncCustomerEverywhere(registeredMember, currentSlug, {
+      updateActiveSession: true,
+      syncBackend: true,
+    }).catch(() => {});
+  };
+
   const handleCustomerLogout = () => {
-    localStorage.removeItem('lapakoke_customer_session');
+    localStorage.removeItem(CUSTOMER_SESSION_STORAGE_KEY);
     const key = getTenantStorageKey(STORAGE_MEMBER_KEY, currentSlug);
     localStorage.removeItem(key);
     setMember(GUEST_MEMBER);
+    const blank = createBlankGuestAddress();
+    setCurrentAddress(blank);
+    setAddresses([blank]);
   };
+
+  // Refresh data akun pelanggan aktif dari Firestore / MySQL pada mount agar lintas perangkat selalu sama
+  useEffect(() => {
+    if (!member?.isRegistered) return;
+    const identifier = member.phone || member.email || member.id;
+    if (!identifier) return;
+    let active = true;
+    findExistingCustomerAccount(identifier, currentSlug, customers).then((fresh) => {
+      if (!active || !fresh) return;
+      const merged: MemberProfile = {
+        ...member,
+        ...fresh,
+        name: fresh.name || member.name,
+        phone: fresh.phone || member.phone,
+        email: fresh.email || member.email,
+        address: fresh.address !== undefined ? fresh.address : member.address,
+        city: fresh.city !== undefined ? fresh.city : member.city,
+        detailNote: fresh.detailNote ?? fresh.notes ?? member.detailNote ?? member.notes,
+        notes: fresh.notes ?? fresh.detailNote ?? member.notes ?? member.detailNote,
+        isRegistered: true,
+      };
+      setMember(merged);
+      try {
+        localStorage.setItem(CUSTOMER_SESSION_STORAGE_KEY, JSON.stringify(merged));
+        localStorage.setItem(getTenantStorageKey(STORAGE_MEMBER_KEY, currentSlug), JSON.stringify(merged));
+      } catch {}
+      applyMemberToAddressState(merged);
+    }).catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [member?.id, member?.isRegistered, currentSlug]);
 
   // Cek parameter ?admin=true atau hash #admin untuk membuka panel admin bagi staf / owner
   useEffect(() => {
@@ -1083,13 +1228,14 @@ export default function App() {
       const statusRes = await fetchMySqlStatus();
       setIsDatabaseConnected(Boolean(statusRes.connected));
 
-      const [dbProducts, dbCategories, dbBrands, dbOrders, dbStores, dbStaffUsers, onlineSubdomains, dbAppSettings] = await Promise.all([
+      const [dbProducts, dbCategories, dbBrands, dbOrders, dbStores, dbStaffUsers, dbCustomers, onlineSubdomains, dbAppSettings] = await Promise.all([
         fetchProductsFromMySql(currentSlug).catch(() => null),
         fetchCategoriesFromMySql(currentSlug).catch(() => null),
         fetchBrandsFromMySql(currentSlug).catch(() => null),
         fetchOrdersFromMySql(currentSlug).catch(() => null),
         fetchStoresFromMySql(currentSlug).catch(() => null),
         fetchStaffUsersFromMySql(currentSlug).catch(() => null),
+        fetchCustomersFromMySql(currentSlug).catch(() => null),
         fetchRegisteredSubdomains().catch(() => []),
         loadAppSettingsFromDatabase(currentSlug).catch(() => null),
       ]);
@@ -1140,6 +1286,38 @@ export default function App() {
 
       if (dbStaffUsers && dbStaffUsers.length > 0) {
         setStaffUsers(dbStaffUsers);
+      }
+
+      if (dbCustomers && dbCustomers.length > 0) {
+        setCustomers((prevCust) => {
+          const mergedCust = mergeCustomerLists(prevCust, dbCustomers);
+          try {
+            localStorage.setItem(
+              getTenantStorageKey(TENANT_CUSTOMERS_STORAGE_PREFIX, currentSlug),
+              JSON.stringify(mergedCust)
+            );
+          } catch {}
+          return mergedCust;
+        });
+
+        // Sinkronkan juga session member aktif jika cocok dengan record terbaru di MySQL
+        if (member?.isRegistered) {
+          const normCurrentPhone = normalizeCustomerPhone(member.phone);
+          const freshMember = dbCustomers.find(
+            (c) =>
+              c.id === member.id ||
+              (normCurrentPhone.length >= 8 && normalizeCustomerPhone(c.phone) === normCurrentPhone)
+          );
+          if (freshMember) {
+            const updatedSession: MemberProfile = { ...member, ...freshMember, isRegistered: true };
+            setMember(updatedSession);
+            applyMemberToAddressState(updatedSession);
+            try {
+              localStorage.setItem(CUSTOMER_SESSION_STORAGE_KEY, JSON.stringify(updatedSession));
+              localStorage.setItem(getTenantStorageKey(STORAGE_MEMBER_KEY, currentSlug), JSON.stringify(updatedSession));
+            } catch {}
+          }
+        }
       }
 
       // Sinkronisasi Cabang Toko (Stores) & Subdomain Terdaftar ke seluruh media (PC, Tablet, HP)
@@ -2049,12 +2227,67 @@ export default function App() {
       })
     );
 
-    // Update Member Points & Stamps
-    setMember((prev) => ({
-      ...prev,
-      points: prev.points - newOrder.pointsUsed + newOrder.pointsEarned,
-      stamps: Math.min(5, prev.stamps + (newOrder.subtotal >= 50000 ? 1 : 0)),
-    }));
+    // Update Member Points, Stamps, Total Spend & Alamat Terakhir + Sinkron ke Akun/Firestore/MySQL
+    const orderPhoneNorm = normalizeCustomerPhone(newOrder.customerPhone || newOrder.address?.phone);
+    const todayLabel = new Date().toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' });
+    const nextAddressFields = newOrder.address
+      ? {
+          address: newOrder.address.fullAddress ?? undefined,
+          city: newOrder.address.city ?? undefined,
+          detailNote: newOrder.address.detailNote ?? newOrder.address.notes ?? undefined,
+          notes: newOrder.address.notes ?? newOrder.address.detailNote ?? undefined,
+          latitude: newOrder.address.latitude ?? undefined,
+          longitude: newOrder.address.longitude ?? undefined,
+          mapsUrl: newOrder.address.mapsUrl ?? undefined,
+        }
+      : {};
+
+    if (member?.isRegistered) {
+      const updatedMember: MemberProfile = {
+        ...member,
+        ...nextAddressFields,
+        name: newOrder.address?.recipientName?.trim() || member.name,
+        phone: orderPhoneNorm || member.phone,
+        points: Math.max(0, (member.points || 0) - newOrder.pointsUsed + newOrder.pointsEarned),
+        stamps: Math.min(5, (member.stamps || 0) + (newOrder.subtotal >= 50000 ? 1 : 0)),
+        totalSpent: (member.totalSpent || 0) + newOrder.total,
+        ordersCount: (member.ordersCount || 0) + 1,
+        lastOrderDate: todayLabel,
+        updatedAt: new Date().toISOString(),
+      };
+      setMember(updatedMember);
+      setCustomers((prevCust) => mergeCustomerLists(prevCust, [updatedMember]));
+      syncCustomerEverywhere(updatedMember, currentSlug, {
+        updateActiveSession: true,
+        syncBackend: true,
+      }).catch(() => {});
+    } else if (newOrder.customerId || orderPhoneNorm.length >= 8) {
+      // Pelanggan lama yang checkout memakai data akun atau pelanggan baru yang mengisi alamat checkout
+      const existingMatch = customers.find(
+        (c) =>
+          (newOrder.customerId && c.id === newOrder.customerId) ||
+          (orderPhoneNorm.length >= 8 && normalizeCustomerPhone(c.phone) === orderPhoneNorm)
+      );
+      if (existingMatch) {
+        const updatedExisting: MemberProfile = {
+          ...existingMatch,
+          ...nextAddressFields,
+          name: newOrder.customerName || newOrder.address?.recipientName || existingMatch.name,
+          phone: orderPhoneNorm || existingMatch.phone,
+          points: Math.max(0, (existingMatch.points || 0) - newOrder.pointsUsed + newOrder.pointsEarned),
+          stamps: Math.min(5, (existingMatch.stamps || 0) + (newOrder.subtotal >= 50000 ? 1 : 0)),
+          totalSpent: (existingMatch.totalSpent || 0) + newOrder.total,
+          ordersCount: (existingMatch.ordersCount || 0) + 1,
+          lastOrderDate: todayLabel,
+          updatedAt: new Date().toISOString(),
+        };
+        setCustomers((prevCust) => mergeCustomerLists(prevCust, [updatedExisting]));
+        syncCustomerEverywhere(updatedExisting, currentSlug, {
+          updateActiveSession: false,
+          syncBackend: true,
+        }).catch(() => {});
+      }
+    }
 
     // Simpan pengurangan stok & penambahan barang terjual ke database MySQL
     if (updatedProducts.length > 0) {
@@ -2974,6 +3207,8 @@ export default function App() {
         appliedVoucher={appliedVoucher}
         usePoints={usePoints}
         member={member}
+        customers={customers}
+        onSyncMemberProfile={(updatedMember) => handleSyncMemberProfile(updatedMember, { updateActiveSession: true })}
         onOrderCreated={handleOrderCreated}
         couriers={couriers}
         expeditionServices={expeditionServices}
@@ -3007,6 +3242,7 @@ export default function App() {
         onClaimVoucher={handleClaimVoucher}
         onOpenAuth={handleOpenCustomerAuth}
         onLogout={handleCustomerLogout}
+        onUpdateMember={(updated) => handleSyncMemberProfile(updated, { updateActiveSession: true })}
       />
 
       {/* 5b. Customer Sign In & Sign Up Modal */}
@@ -3093,6 +3329,8 @@ export default function App() {
           onUpdateBrandConfig={handleUpdateBrandConfig}
           staffUsers={staffUsers}
           onUpdateStaffUsers={handleUpdateStaffUsers}
+          customers={customers}
+          onUpdateCustomers={handleUpdateCustomers}
           categories={categories}
           onUpdateCategories={handleUpdateCategories}
           brands={brands}

@@ -673,3 +673,161 @@ export async function loginStaffWithMySql({
     };
   }
 }
+
+// ==========================================
+// MYSQL CUSTOMERS (PELANGGAN & MEMBER) API CLIENT
+// ==========================================
+
+/**
+ * Ambil seluruh data pelanggan / member dari MySQL
+ */
+export async function fetchCustomersFromMySql(tenantSlug: string = 'default'): Promise<MemberProfile[] | null> {
+  try {
+    const res = await fetch(`/api/mysql/customers?tenantSlug=${encodeURIComponent(tenantSlug)}`, {
+      cache: 'no-cache',
+    });
+    if (!res.ok) return null;
+    const json = await res.json();
+    return Array.isArray(json.customers) ? json.customers : null;
+  } catch (err) {
+    console.error('Error fetchCustomersFromMySql:', err);
+    return null;
+  }
+}
+
+/**
+ * Cari pelanggan lama berdasarkan No. HP, Email, atau Nomor Member di MySQL
+ */
+export async function lookupCustomerFromMySql(
+  query: string,
+  tenantSlug: string = 'default'
+): Promise<MemberProfile | null> {
+  try {
+    const clean = String(query || '').trim();
+    if (!clean) return null;
+    const res = await fetch(
+      `/api/mysql/customers/lookup?query=${encodeURIComponent(clean)}&tenantSlug=${encodeURIComponent(tenantSlug)}`,
+      { cache: 'no-cache' }
+    );
+    if (!res.ok) return null;
+    const json = await res.json();
+    return json.found && json.customer ? json.customer : null;
+  } catch (err) {
+    console.error('Error lookupCustomerFromMySql:', err);
+    return null;
+  }
+}
+
+/**
+ * Simpan atau perbarui 1 akun pelanggan/member ke MySQL
+ */
+export async function saveCustomerToMySql(
+  customer: MemberProfile,
+  tenantSlug: string = 'default'
+): Promise<{ success: boolean; customer?: MemberProfile; source?: string }> {
+  try {
+    const res = await fetch('/api/mysql/customers', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-tenant-slug': tenantSlug,
+      },
+      body: JSON.stringify({ customer, tenantSlug }),
+    });
+    const json = await res.json().catch(() => ({}));
+    return {
+      success: Boolean(res.ok && json.success),
+      customer: json.customer,
+      source: json.source,
+    };
+  } catch {
+    return { success: false };
+  }
+}
+
+/**
+ * Simpan / sinkronkan daftar pelanggan/member sekaligus ke MySQL
+ */
+export async function saveCustomersToMySql(
+  customers: MemberProfile[],
+  tenantSlug: string = 'default'
+): Promise<boolean> {
+  try {
+    if (!Array.isArray(customers) || customers.length === 0) return true;
+    const res = await fetch('/api/mysql/customers', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-tenant-slug': tenantSlug,
+      },
+      body: JSON.stringify({ customers, tenantSlug }),
+    });
+    const json = await res.json().catch(() => ({}));
+    return Boolean(res.ok && json.success);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Verifikasi login akun pelanggan/member terhadap MySQL
+ */
+export async function loginCustomerWithMySql({
+  tenantSlug = 'default',
+  identifier,
+  password,
+}: {
+  tenantSlug?: string;
+  identifier: string;
+  password: string;
+}): Promise<{
+  success: boolean;
+  customer?: MemberProfile;
+  wrongPassword?: boolean;
+  notFound?: boolean;
+  message?: string;
+}> {
+  try {
+    const res = await fetch('/api/mysql/customers/login', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-tenant-slug': tenantSlug,
+      },
+      body: JSON.stringify({ tenantSlug, identifier, password }),
+    });
+    const json = await res.json().catch(() => ({}));
+    return {
+      success: Boolean(res.ok && json.success),
+      customer: json.customer,
+      wrongPassword: Boolean(json.wrongPassword),
+      notFound: Boolean(json.notFound),
+      message: json.message,
+    };
+  } catch (err: any) {
+    return {
+      success: false,
+      message: err?.message || 'Gagal menghubungi server MySQL',
+    };
+  }
+}
+
+/**
+ * Hapus data pelanggan dari MySQL
+ */
+export async function deleteCustomerFromMySql(
+  customerId: string,
+  tenantSlug: string = 'default'
+): Promise<boolean> {
+  try {
+    const res = await fetch(
+      `/api/mysql/customers/${encodeURIComponent(customerId)}?tenantSlug=${encodeURIComponent(tenantSlug)}`,
+      { method: 'DELETE' }
+    );
+    const json = await res.json().catch(() => ({}));
+    return Boolean(json.success);
+  } catch {
+    return false;
+  }
+}
+

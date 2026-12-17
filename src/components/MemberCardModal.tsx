@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { 
   X, 
   QrCode, 
@@ -13,10 +13,17 @@ import {
   ChevronRight,
   LogIn,
   UserPlus,
-  LogOut
+  LogOut,
+  MapPin,
+  Edit3,
+  Save,
+  User,
+  Phone,
+  Mail
 } from 'lucide-react';
 import { MemberProfile, Voucher } from '../types';
 import { formatRupiah } from '../utils/formatters';
+import { normalizeCustomerPhone } from '../utils/customerAccountSync';
 
 interface MemberCardModalProps {
   isOpen: boolean;
@@ -26,6 +33,7 @@ interface MemberCardModalProps {
   onClaimVoucher: (voucherId: string) => void;
   onOpenAuth?: (initialMode?: 'signin' | 'signup') => void;
   onLogout?: () => void;
+  onUpdateMember?: (updatedMember: MemberProfile) => Promise<void> | void;
 }
 
 export const MemberCardModal: React.FC<MemberCardModalProps> = ({
@@ -35,9 +43,31 @@ export const MemberCardModal: React.FC<MemberCardModalProps> = ({
   vouchers,
   onClaimVoucher,
   onOpenAuth,
-  onLogout
+  onLogout,
+  onUpdateMember,
 }) => {
   const [copiedMemberId, setCopiedMemberId] = useState(false);
+  const [isEditingProfile, setIsEditingProfile] = useState(false);
+  const [editName, setEditName] = useState(member.name || '');
+  const [editPhone, setEditPhone] = useState(member.phone || '');
+  const [editEmail, setEditEmail] = useState(member.email || '');
+  const [editCity, setEditCity] = useState(member.city || '');
+  const [editAddress, setEditAddress] = useState(member.address || '');
+  const [editDetailNote, setEditDetailNote] = useState(member.detailNote || member.notes || '');
+  const [profileSavedNotice, setProfileSavedNotice] = useState('');
+
+  useEffect(() => {
+    if (isOpen) {
+      setEditName(member.name || '');
+      setEditPhone(member.phone || '');
+      setEditEmail(member.email || '');
+      setEditCity(member.city || '');
+      setEditAddress(member.address || '');
+      setEditDetailNote(member.detailNote || member.notes || '');
+      setIsEditingProfile(false);
+      setProfileSavedNotice('');
+    }
+  }, [isOpen, member]);
 
   if (!isOpen) return null;
 
@@ -45,6 +75,29 @@ export const MemberCardModal: React.FC<MemberCardModalProps> = ({
     navigator.clipboard.writeText(member.barcode);
     setCopiedMemberId(true);
     setTimeout(() => setCopiedMemberId(false), 2000);
+  };
+
+  const handleSaveProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editName.trim() || !editPhone.trim()) return;
+    const cleanPhone = normalizeCustomerPhone(editPhone.trim()) || editPhone.trim();
+    const updated: MemberProfile = {
+      ...member,
+      name: editName.trim(),
+      phone: cleanPhone,
+      email: editEmail.trim() || member.email,
+      city: editCity.trim(),
+      address: editAddress.trim(),
+      detailNote: editDetailNote.trim(),
+      notes: editDetailNote.trim(),
+      updatedAt: new Date().toISOString(),
+    };
+    if (onUpdateMember) {
+      await onUpdateMember(updated);
+    }
+    setIsEditingProfile(false);
+    setProfileSavedNotice('Data akun & alamat tersimpan dan otomatis disinkronkan ke Checkout!');
+    setTimeout(() => setProfileSavedNotice(''), 3500);
   };
 
   const stampTargets = [1, 2, 3, 4, 5];
@@ -139,6 +192,154 @@ export const MemberCardModal: React.FC<MemberCardModalProps> = ({
               </div>
             </div>
           </div>
+
+          {/* Data Akun & Alamat Pengiriman Tersimpan (Sinkron Otomatis dengan Checkout) */}
+          {member.isRegistered && (
+            <div className="bg-stone-50 border border-stone-200 rounded-2xl p-4 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <MapPin className="w-4 h-4 text-emerald-600" />
+                  <h4 className="text-xs font-bold text-stone-900">Data Akun & Alamat Checkout Tersimpan</h4>
+                </div>
+                {onUpdateMember && !isEditingProfile && (
+                  <button
+                    type="button"
+                    onClick={() => setIsEditingProfile(true)}
+                    className="text-[11px] font-bold text-blue-700 hover:text-blue-900 bg-blue-50 hover:bg-blue-100 border border-blue-200 px-2.5 py-1 rounded-xl flex items-center gap-1 transition-all cursor-pointer"
+                  >
+                    <Edit3 className="w-3 h-3" />
+                    <span>Ubah Data</span>
+                  </button>
+                )}
+              </div>
+
+              {profileSavedNotice && (
+                <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-semibold flex items-center gap-1.5">
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                  <span>{profileSavedNotice}</span>
+                </div>
+              )}
+
+              {isEditingProfile ? (
+                <form onSubmit={handleSaveProfile} className="space-y-2.5 text-xs">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-[10px] font-bold text-stone-600 mb-1">Nama Lengkap *</label>
+                      <input
+                        type="text"
+                        required
+                        value={editName}
+                        onChange={(e) => setEditName(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl border border-stone-300 bg-white text-xs font-semibold"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-stone-600 mb-1">Nomor WA / HP *</label>
+                      <input
+                        type="tel"
+                        required
+                        value={editPhone}
+                        onChange={(e) => setEditPhone(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl border border-stone-300 bg-white text-xs font-mono font-semibold"
+                      />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-[10px] font-bold text-stone-600 mb-1">Email</label>
+                      <input
+                        type="email"
+                        value={editEmail}
+                        onChange={(e) => setEditEmail(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl border border-stone-300 bg-white text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-stone-600 mb-1">Kota / Kabupaten & Kecamatan</label>
+                      <input
+                        type="text"
+                        value={editCity}
+                        onChange={(e) => setEditCity(e.target.value)}
+                        placeholder="Contoh: Bandung, Sukajadi"
+                        className="w-full px-3 py-2 rounded-xl border border-stone-300 bg-white text-xs"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold text-stone-600 mb-1">Alamat Lengkap Pengiriman</label>
+                    <textarea
+                      rows={2}
+                      value={editAddress}
+                      onChange={(e) => setEditAddress(e.target.value)}
+                      placeholder="Nama jalan, nomor rumah, RT/RW, kelurahan..."
+                      className="w-full px-3 py-2 rounded-xl border border-stone-300 bg-white text-xs resize-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold text-stone-600 mb-1">Patokan Lokasi (Opsional)</label>
+                    <input
+                      type="text"
+                      value={editDetailNote}
+                      onChange={(e) => setEditDetailNote(e.target.value)}
+                      placeholder="Contoh: Depan masjid / Pagar hitam"
+                      className="w-full px-3 py-2 rounded-xl border border-stone-300 bg-white text-xs"
+                    />
+                  </div>
+                  <div className="flex items-center justify-end gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setIsEditingProfile(false)}
+                      className="px-3 py-1.5 rounded-xl border border-stone-300 text-stone-600 font-bold text-xs hover:bg-stone-100 cursor-pointer"
+                    >
+                      Batal
+                    </button>
+                    <button
+                      type="submit"
+                      className="px-4 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Save className="w-3.5 h-3.5" />
+                      <span>Simpan & Sinkronkan</span>
+                    </button>
+                  </div>
+                </form>
+              ) : (
+                <div className="bg-white border border-stone-200 rounded-xl p-3 text-xs space-y-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-bold text-stone-900 flex items-center gap-1.5">
+                      <User className="w-3.5 h-3.5 text-stone-400" />
+                      {member.name}
+                    </span>
+                    <span className="font-mono text-[11px] font-semibold text-stone-700 flex items-center gap-1">
+                      <Phone className="w-3 h-3 text-emerald-600" />
+                      {member.phone || '-'}
+                    </span>
+                  </div>
+                  {member.email && (
+                    <div className="text-[11px] text-stone-600 flex items-center gap-1.5">
+                      <Mail className="w-3 h-3 text-stone-400" />
+                      <span>{member.email}</span>
+                    </div>
+                  )}
+                  <div className="text-[11px] text-stone-700 pt-1 border-t border-stone-100">
+                    <span className="font-semibold text-stone-800">Alamat: </span>
+                    {member.address || member.city ? (
+                      <>
+                        {member.address || '-'}
+                        {member.city ? `, ${member.city}` : ''}
+                      </>
+                    ) : (
+                      <span className="text-amber-700 italic">Belum diisi — klik "Ubah Data" agar terisi otomatis di Checkout</span>
+                    )}
+                  </div>
+                  {(member.detailNote || member.notes) && (
+                    <div className="text-[11px] text-stone-500 italic">
+                      Patokan: {member.detailNote || member.notes}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Barcode Scanner Box for Cashier */}
           <div className="bg-stone-50 border border-stone-200 rounded-2xl p-4 text-center space-y-2">

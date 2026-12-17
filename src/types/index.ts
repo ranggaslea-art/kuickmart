@@ -273,6 +273,7 @@ export interface MemberProfile {
   joinedDate: string;
   address?: string;
   city?: string;
+  detailNote?: string;
   totalSpent?: number;
   ordersCount?: number;
   lastOrderDate?: string;
@@ -281,8 +282,14 @@ export interface MemberProfile {
   isRegistered?: boolean;
   pin?: string;
   password?: string;
+  latitude?: number;
+  longitude?: number;
+  mapsUrl?: string;
+  accuracy?: number;
+  recordedAt?: string;
   createdAt?: string;
   lastLogin?: string;
+  updatedAt?: string;
 }
 
 export type CustomerProfile = MemberProfile;

@@ -18,24 +18,30 @@ import {
   ShoppingBag,
   Sliders
 } from 'lucide-react';
-import { doc, getDoc, setDoc, updateDoc } from 'firebase/firestore';
+import { doc, getDoc, updateDoc } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { MemberProfile, CustomerAuthPromoConfig } from '../types';
-import { loadCustomerAuthPromoConfig, DEFAULT_CUSTOMER_AUTH_PROMO } from '../utils/customerAuthPromoHelper';
+import { loadCustomerAuthPromoConfig } from '../utils/customerAuthPromoHelper';
+import {
+  CUSTOMER_SESSION_STORAGE_KEY,
+  findExistingCustomerAccount,
+  mergeMemberProfile,
+  normalizeCustomerPhone,
+  syncCustomerEverywhere,
+} from '../utils/customerAccountSync';
+import { loginCustomerWithMySql } from '../lib/mysqlClientApi';
 
 interface CustomerAuthModalProps {
   isOpen: boolean;
   onClose: () => void;
   onSuccess: (member: MemberProfile) => void;
   initialMode?: 'signin' | 'signup';
+  initialIdentifier?: string;
   storeName?: string;
   currentSlug?: string;
   onOpenPromoEditor?: () => void;
   promoConfig?: CustomerAuthPromoConfig;
 }
-
-const LOCAL_STORAGE_ACCOUNTS_KEY = 'lapakoke_customer_accounts';
-const LOCAL_STORAGE_SESSION_KEY = 'lapakoke_customer_session';
 
 const COLOR_THEMES = {
   amber: { bg: 'bg-amber-50', border: 'border-amber-200', text: 'text-amber-950', subtext: 'text-amber-800', btn: 'from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 text-stone-950', icon: 'text-amber-600' },
@@ -50,8 +56,9 @@ export const CustomerAuthModal: React.FC<CustomerAuthModalProps> = ({
   onClose,
   onSuccess,
   initialMode = 'signin',
+  initialIdentifier = '',
   storeName = 'LapakOke',
-  currentSlug,
+  currentSlug = 'default',
   onOpenPromoEditor,
   promoConfig: propPromoConfig
 }) => {
@@ -66,27 +73,28 @@ export const CustomerAuthModal: React.FC<CustomerAuthModalProps> = ({
     propPromoConfig || loadCustomerAuthPromoConfig(currentSlug)
   );
 
-  React.useEffect(() => {
-    if (isOpen) {
-      setPromoConfig(propPromoConfig || loadCustomerAuthPromoConfig(currentSlug));
-    }
-  }, [isOpen, currentSlug, propPromoConfig]);
-
   // Form Fields
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [city, setCity] = useState('');
   const [address, setAddress] = useState('');
+  const [detailNote, setDetailNote] = useState('');
+
+  React.useEffect(() => {
+    if (isOpen) {
+      setMode(initialMode);
+      setErrorMessage('');
+      setSuccessMessage('');
+      setPromoConfig(propPromoConfig || loadCustomerAuthPromoConfig(currentSlug));
+      if (initialIdentifier) {
+        setPhone(initialIdentifier);
+      }
+    }
+  }, [isOpen, currentSlug, propPromoConfig, initialMode, initialIdentifier]);
 
   if (!isOpen) return null;
-
-  // Helper normalize phone number to standard key (e.g. 08123456789 -> 08123456789)
-  const normalizePhone = (p: string) => {
-    let clean = p.replace(/\D/g, '');
-    if (clean.startsWith('62')) clean = '0' + clean.slice(2);
-    return clean;
-  };
 
   const handleSignIn = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -108,59 +116,62 @@ export const CustomerAuthModal: React.FC<CustomerAuthModalProps> = ({
     setLoading(true);
 
     try {
-      const cleanPhone = normalizePhone(cleanIdentifier);
-      const customerDocId = `cust_${cleanPhone || cleanIdentifier.replace(/[^a-zA-Z0-9]/g, '_')}`;
-
       let matchedMember: MemberProfile | null = null;
+      let wrongPassDetected = false;
 
-      // 1. Try to fetch from Firebase Firestore
-      try {
-        const docRef = doc(db, 'customer_accounts', customerDocId);
-        const docSnap = await getDoc(docRef);
-        if (docSnap.exists()) {
-          const data = docSnap.data() as MemberProfile;
-          if (data.pin === cleanPass || data.password === cleanPass) {
-            matchedMember = data;
-            // Update lastLogin
-            try {
-              await updateDoc(docRef, {
-                lastLogin: new Date().toISOString()
-              });
-            } catch {
-              // Non-critical
-            }
-          } else {
-            setErrorMessage('Password atau PIN yang Anda masukkan salah. Silakan coba lagi.');
-            setLoading(false);
-            return;
-          }
-        }
-      } catch (firestoreErr) {
-        console.warn('Firestore signin lookup fallback to localStorage', firestoreErr);
+      // 1. Cek langsung ke MySQL / Server API agar sinkron lintas perangkat (HP, Tablet, PC)
+      const mysqlLogin = await loginCustomerWithMySql({
+        tenantSlug: currentSlug,
+        identifier: cleanIdentifier,
+        password: cleanPass,
+      });
+
+      if (mysqlLogin.success && mysqlLogin.customer) {
+        matchedMember = mysqlLogin.customer;
+      } else if (mysqlLogin.wrongPassword) {
+        wrongPassDetected = true;
       }
 
-      // 2. Fallback to LocalStorage registered accounts
-      if (!matchedMember) {
+      // 2. Fallback & enrich dari Firestore / localStorage
+      if (!matchedMember && !wrongPassDetected) {
+        const cleanPhone = normalizeCustomerPhone(cleanIdentifier);
+        const customerDocId = `cust_${cleanPhone || cleanIdentifier.replace(/[^a-zA-Z0-9]/g, '_')}`;
+
         try {
-          const localAccountsRaw = localStorage.getItem(LOCAL_STORAGE_ACCOUNTS_KEY);
-          if (localAccountsRaw) {
-            const localAccounts: MemberProfile[] = JSON.parse(localAccountsRaw);
-            const found = localAccounts.find(
-              acc => (normalizePhone(acc.phone) === cleanPhone || acc.email?.toLowerCase() === cleanIdentifier.toLowerCase())
-            );
-            if (found) {
-              if (found.pin === cleanPass || found.password === cleanPass) {
-                matchedMember = found;
-              } else {
-                setErrorMessage('Password atau PIN yang Anda masukkan salah. Silakan periksa kembali.');
-                setLoading(false);
-                return;
-              }
+          const docRef = doc(db, 'customer_accounts', customerDocId);
+          const docSnap = await getDoc(docRef);
+          if (docSnap.exists()) {
+            const data = docSnap.data() as MemberProfile;
+            if (data.pin === cleanPass || data.password === cleanPass) {
+              matchedMember = data;
+              try {
+                await updateDoc(docRef, { lastLogin: new Date().toISOString() });
+              } catch {}
+            } else if (data.pin || data.password) {
+              wrongPassDetected = true;
             }
           }
-        } catch (localErr) {
-          console.warn('LocalStorage accounts read error', localErr);
+        } catch (firestoreErr) {
+          console.warn('Firestore signin lookup fallback:', firestoreErr);
         }
+
+        if (!matchedMember && !wrongPassDetected) {
+          const existing = await findExistingCustomerAccount(cleanIdentifier, currentSlug);
+          if (existing) {
+            const existingPass = existing.pin || existing.password || '';
+            if (existingPass && existingPass === cleanPass) {
+              matchedMember = existing;
+            } else if (existingPass) {
+              wrongPassDetected = true;
+            }
+          }
+        }
+      }
+
+      if (wrongPassDetected) {
+        setErrorMessage('Password atau PIN yang Anda masukkan salah. Silakan periksa kembali.');
+        setLoading(false);
+        return;
       }
 
       if (!matchedMember) {
@@ -169,15 +180,22 @@ export const CustomerAuthModal: React.FC<CustomerAuthModalProps> = ({
         return;
       }
 
-      // Success
-      matchedMember.isRegistered = true;
-      localStorage.setItem(LOCAL_STORAGE_SESSION_KEY, JSON.stringify(matchedMember));
-      setSuccessMessage(`Selamat datang kembali, ${matchedMember.name}!`);
+      const synced = await syncCustomerEverywhere(
+        {
+          ...matchedMember,
+          isRegistered: true,
+          lastLogin: new Date().toISOString(),
+        },
+        currentSlug,
+        { updateActiveSession: true, syncBackend: true }
+      );
+
+      setSuccessMessage(`Selamat datang kembali, ${synced.name}! Data akun & alamat Anda otomatis terhubung ke Checkout.`);
 
       setTimeout(() => {
-        onSuccess(matchedMember!);
+        onSuccess(synced);
         onClose();
-      }, 700);
+      }, 650);
 
     } catch (err: any) {
       setErrorMessage(err.message || 'Terjadi kesalahan saat masuk. Silakan coba kembali.');
@@ -192,10 +210,12 @@ export const CustomerAuthModal: React.FC<CustomerAuthModalProps> = ({
     setSuccessMessage('');
 
     const cleanName = name.trim();
-    const cleanPhone = normalizePhone(phone);
+    const cleanPhone = normalizeCustomerPhone(phone);
     const cleanEmail = email.trim();
     const cleanPass = password.trim();
+    const cleanCity = city.trim();
     const cleanAddress = address.trim();
+    const cleanDetailNote = detailNote.trim();
 
     if (!cleanName) {
       setErrorMessage('Silakan isi Nama Lengkap Anda.');
@@ -213,64 +233,61 @@ export const CustomerAuthModal: React.FC<CustomerAuthModalProps> = ({
     setLoading(true);
 
     try {
-      const customerDocId = `cust_${cleanPhone}`;
-      const memberCode = `LK-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
-      const barcodeValue = `${cleanPhone.slice(-8)}${Math.floor(1000 + Math.random() * 9000)}`;
+      // Cek apakah pelanggan lama sudah pernah tercatat (misal dari input admin atau order sebelumnya)
+      const existingAcc = await findExistingCustomerAccount(cleanPhone, currentSlug);
 
-      const newMember: MemberProfile = {
+      const customerDocId = existingAcc?.id || `cust_${cleanPhone}`;
+      const memberCode = existingAcc?.memberNumber || `LK-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
+      const barcodeValue = existingAcc?.barcode || `${cleanPhone.slice(-8)}${Math.floor(1000 + Math.random() * 9000)}`;
+
+      const baseMember: MemberProfile = {
         id: customerDocId,
         name: cleanName,
         phone: cleanPhone,
-        email: cleanEmail || `${cleanPhone}@pelanggan.lapakoke.com`,
+        email: cleanEmail || existingAcc?.email || `${cleanPhone}@pelanggan.lapakoke.com`,
         memberNumber: memberCode,
         barcode: barcodeValue,
-        points: promoConfig.bonusPoints ?? 500, // Starter bonus poin fleksibel dari Editor Iklan!
-        stamps: promoConfig.bonusStamps ?? 1, // Starter stamp fleksibel dari Editor Iklan!
-        tier: 'Bronze',
-        joinedDate: new Date().toLocaleDateString('id-ID', { month: 'long', year: 'numeric' }),
-        address: cleanAddress,
+        points: existingAcc ? (existingAcc.points || 0) : (promoConfig.bonusPoints ?? 500),
+        stamps: existingAcc ? (existingAcc.stamps || 0) : (promoConfig.bonusStamps ?? 1),
+        tier: existingAcc?.tier || 'Bronze',
+        joinedDate: existingAcc?.joinedDate || new Date().toLocaleDateString('id-ID', { month: 'long', year: 'numeric' }),
+        city: cleanCity || existingAcc?.city || '',
+        address: cleanAddress || existingAcc?.address || '',
+        detailNote: cleanDetailNote || existingAcc?.detailNote || existingAcc?.notes || '',
+        notes: cleanDetailNote || existingAcc?.notes || existingAcc?.detailNote || '',
+        totalSpent: existingAcc?.totalSpent ?? 0,
+        ordersCount: existingAcc?.ordersCount ?? 0,
+        lastOrderDate: existingAcc?.lastOrderDate,
+        status: existingAcc?.status || 'active',
         isRegistered: true,
         pin: cleanPass,
         password: cleanPass,
-        createdAt: new Date().toISOString(),
-        lastLogin: new Date().toISOString()
+        latitude: existingAcc?.latitude,
+        longitude: existingAcc?.longitude,
+        mapsUrl: existingAcc?.mapsUrl,
+        createdAt: existingAcc?.createdAt || new Date().toISOString(),
+        lastLogin: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
       };
 
-      // 1. Save to Firebase Firestore
-      try {
-        const docRef = doc(db, 'customer_accounts', customerDocId);
-        await setDoc(docRef, newMember);
-      } catch (firestoreErr) {
-        console.warn('Firestore write warning (offline fallback active):', firestoreErr);
-      }
+      const finalMember = existingAcc
+        ? mergeMemberProfile(existingAcc, baseMember)
+        : baseMember;
 
-      // 2. Save to LocalStorage accounts list
-      try {
-        const localAccountsRaw = localStorage.getItem(LOCAL_STORAGE_ACCOUNTS_KEY);
-        let localAccounts: MemberProfile[] = [];
-        if (localAccountsRaw) {
-          try {
-            localAccounts = JSON.parse(localAccountsRaw);
-          } catch {}
-        }
-        // Update or add
-        const filtered = localAccounts.filter(acc => acc.id !== customerDocId);
-        filtered.push(newMember);
-        localStorage.setItem(LOCAL_STORAGE_ACCOUNTS_KEY, JSON.stringify(filtered));
-      } catch (localErr) {
-        console.warn('LocalStorage accounts write error', localErr);
-      }
+      const synced = await syncCustomerEverywhere(finalMember, currentSlug, {
+        updateActiveSession: true,
+        syncBackend: true,
+      });
 
-      // 3. Save Active Session
-      localStorage.setItem(LOCAL_STORAGE_SESSION_KEY, JSON.stringify(newMember));
+      localStorage.setItem(CUSTOMER_SESSION_STORAGE_KEY, JSON.stringify(synced));
 
-      const pointsFormatted = (promoConfig.bonusPoints ?? 500).toLocaleString('id-ID');
-      setSuccessMessage(`Pendaftaran berhasil! Selamat datang, ${newMember.name}. Bonus ${pointsFormatted} Poin telah ditambahkan ke akun Anda!`);
+      const pointsFormatted = (synced.points ?? 0).toLocaleString('id-ID');
+      setSuccessMessage(`Pendaftaran berhasil! Selamat datang, ${synced.name}. Data akun (${pointsFormatted} Poin) otomatis tersinkron ke Checkout.`);
 
       setTimeout(() => {
-        onSuccess(newMember);
+        onSuccess(synced);
         onClose();
-      }, 1000);
+      }, 850);
 
     } catch (err: any) {
       setErrorMessage(err.message || 'Gagal mendaftar akun. Silakan coba kembali.');
@@ -282,7 +299,7 @@ export const CustomerAuthModal: React.FC<CustomerAuthModalProps> = ({
   const activeTheme = COLOR_THEMES[promoConfig.accentColor || 'amber'] || COLOR_THEMES.amber;
 
   return (
-    <div className="fixed inset-0 z-50 overflow-y-auto bg-stone-950/70 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
+    <div className="fixed inset-0 z-[60] overflow-y-auto bg-stone-950/70 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
       <div className="bg-white rounded-3xl max-w-md w-full overflow-hidden shadow-2xl border border-stone-200 animate-in fade-in zoom-in-95 duration-200">
         
         {/* Top Header */}
@@ -485,6 +502,23 @@ export const CustomerAuthModal: React.FC<CustomerAuthModalProps> = ({
                 </div>
               </div>
 
+              {/* Kota / Kabupaten & Kecamatan (Opsional) */}
+              <div>
+                <label className="block text-xs font-bold text-stone-700 mb-1">
+                  Kota / Kabupaten & Kecamatan <span className="text-stone-400 font-normal">(Opsional)</span>
+                </label>
+                <div className="relative">
+                  <MapPin className="w-4 h-4 text-stone-400 absolute left-3 top-3 pointer-events-none" />
+                  <input
+                    type="text"
+                    placeholder="Contoh: Bandung, Sukajadi / Jakarta Selatan"
+                    value={city}
+                    onChange={(e) => setCity(e.target.value)}
+                    className="w-full pl-9 pr-3 py-2.5 bg-stone-50 border border-stone-200 rounded-xl text-xs font-semibold text-stone-900 focus:outline-none focus:border-amber-500 focus:bg-white transition-all"
+                  />
+                </div>
+              </div>
+
               {/* Alamat Lengkap (Opsional) */}
               <div>
                 <label className="block text-xs font-bold text-stone-700 mb-1">
@@ -497,6 +531,23 @@ export const CustomerAuthModal: React.FC<CustomerAuthModalProps> = ({
                     placeholder="Contoh: Jl. Anggrek No. 15, RT 02 / RW 04"
                     value={address}
                     onChange={(e) => setAddress(e.target.value)}
+                    className="w-full pl-9 pr-3 py-2.5 bg-stone-50 border border-stone-200 rounded-xl text-xs font-semibold text-stone-900 focus:outline-none focus:border-amber-500 focus:bg-white transition-all"
+                  />
+                </div>
+              </div>
+
+              {/* Patokan Lokasi (Opsional) */}
+              <div>
+                <label className="block text-xs font-bold text-stone-700 mb-1">
+                  Patokan Lokasi / Catatan Kurir <span className="text-stone-400 font-normal">(Opsional)</span>
+                </label>
+                <div className="relative">
+                  <MapPin className="w-4 h-4 text-stone-400 absolute left-3 top-3 pointer-events-none" />
+                  <input
+                    type="text"
+                    placeholder="Contoh: Depan masjid / Pagar warna hitam"
+                    value={detailNote}
+                    onChange={(e) => setDetailNote(e.target.value)}
                     className="w-full pl-9 pr-3 py-2.5 bg-stone-50 border border-stone-200 rounded-xl text-xs font-semibold text-stone-900 focus:outline-none focus:border-amber-500 focus:bg-white transition-all"
                   />
                 </div>

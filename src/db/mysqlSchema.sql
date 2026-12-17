@@ -124,13 +124,29 @@ CREATE TABLE IF NOT EXISTS customers (
   phone VARCHAR(50),
   email VARCHAR(150),
   address TEXT,
+  city VARCHAR(120),
+  detail_note TEXT,
+  member_number VARCHAR(100),
+  barcode VARCHAR(100),
   points INT DEFAULT 0,
-  tier VARCHAR(50) DEFAULT 'Reguler',
+  stamps INT DEFAULT 0,
+  tier VARCHAR(50) DEFAULT 'Bronze',
   total_spend DECIMAL(15,2) DEFAULT 0.00,
+  orders_count INT DEFAULT 0,
+  status VARCHAR(20) DEFAULT 'active',
+  pin VARCHAR(150),
+  notes TEXT,
+  latitude DECIMAL(11,7) DEFAULT NULL,
+  longitude DECIMAL(11,7) DEFAULT NULL,
+  maps_url TEXT,
+  joined_date VARCHAR(64),
+  last_order_date VARCHAR(64),
+  last_login VARCHAR(100),
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   INDEX idx_cust_tenant (tenant_slug),
-  INDEX idx_cust_phone (phone)
+  INDEX idx_cust_phone (phone),
+  INDEX idx_cust_email (email)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- 7. TABEL PENGGUNA STAF / KASIR / ADMIN (STAFF_USERS)
