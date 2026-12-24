@@ -679,13 +679,17 @@ export async function loginStaffWithMySql({
 // ==========================================
 
 /**
- * Ambil seluruh data pelanggan / member dari MySQL
+ * Ambil seluruh data pelanggan / member dari MySQL (berlaku di semua domain & subdomain)
  */
-export async function fetchCustomersFromMySql(tenantSlug: string = 'default'): Promise<MemberProfile[] | null> {
+export async function fetchCustomersFromMySql(
+  tenantSlug: string = 'default',
+  allTenants: boolean = true
+): Promise<MemberProfile[] | null> {
   try {
-    const res = await fetch(`/api/mysql/customers?tenantSlug=${encodeURIComponent(tenantSlug)}`, {
-      cache: 'no-cache',
-    });
+    const res = await fetch(
+      `/api/mysql/customers?tenantSlug=${encodeURIComponent(tenantSlug)}&allTenants=${allTenants ? 'true' : 'false'}`,
+      { cache: 'no-cache' }
+    );
     if (!res.ok) return null;
     const json = await res.json();
     return Array.isArray(json.customers) ? json.customers : null;
@@ -696,17 +700,18 @@ export async function fetchCustomersFromMySql(tenantSlug: string = 'default'): P
 }
 
 /**
- * Cari pelanggan lama berdasarkan No. HP, Email, atau Nomor Member di MySQL
+ * Cari pelanggan lama berdasarkan No. HP, Email, atau Nomor Member di MySQL (lintas semua domain & subdomain)
  */
 export async function lookupCustomerFromMySql(
   query: string,
-  tenantSlug: string = 'default'
+  tenantSlug: string = 'default',
+  allTenants: boolean = true
 ): Promise<MemberProfile | null> {
   try {
     const clean = String(query || '').trim();
     if (!clean) return null;
     const res = await fetch(
-      `/api/mysql/customers/lookup?query=${encodeURIComponent(clean)}&tenantSlug=${encodeURIComponent(tenantSlug)}`,
+      `/api/mysql/customers/lookup?query=${encodeURIComponent(clean)}&tenantSlug=${encodeURIComponent(tenantSlug)}&allTenants=${allTenants ? 'true' : 'false'}`,
       { cache: 'no-cache' }
     );
     if (!res.ok) return null;
@@ -719,12 +724,55 @@ export async function lookupCustomerFromMySql(
 }
 
 /**
- * Simpan atau perbarui 1 akun pelanggan/member ke MySQL
+ * Ambil riwayat belanja pelanggan dari MySQL lintas semua domain & subdomain
+ */
+export async function fetchCustomerOrderHistoryFromMySql(params: {
+  customerId?: string;
+  phone?: string;
+  email?: string;
+  tenantSlug?: string;
+  allTenants?: boolean;
+}): Promise<{ success: boolean; orders: Order[]; source?: string }> {
+  try {
+    const qs = new URLSearchParams();
+    if (params.customerId) qs.set('customerId', params.customerId);
+    if (params.phone) qs.set('phone', params.phone);
+    if (params.email) qs.set('email', params.email);
+    qs.set('tenantSlug', params.tenantSlug || 'default');
+    qs.set('allTenants', params.allTenants === false ? 'false' : 'true');
+
+    const res = await fetch(`/api/mysql/customers/orders?${qs.toString()}`, {
+      cache: 'no-cache',
+    });
+    if (!res.ok) {
+      return { success: false, orders: [] };
+    }
+    const json = await res.json();
+    return {
+      success: Boolean(json.success),
+      orders: Array.isArray(json.orders) ? json.orders : [],
+      source: json.source,
+    };
+  } catch (err) {
+    console.error('Error fetchCustomerOrderHistoryFromMySql:', err);
+    return { success: false, orders: [] };
+  }
+}
+
+/**
+ * Simpan atau perbarui 1 akun pelanggan/member ke MySQL (opsional ubah Password/PIN)
  */
 export async function saveCustomerToMySql(
   customer: MemberProfile,
-  tenantSlug: string = 'default'
-): Promise<{ success: boolean; customer?: MemberProfile; source?: string }> {
+  tenantSlug: string = 'default',
+  passwordChange?: { currentPassword?: string; newPassword?: string }
+): Promise<{
+  success: boolean;
+  customer?: MemberProfile;
+  source?: string;
+  message?: string;
+  wrongPassword?: boolean;
+}> {
   try {
     const res = await fetch('/api/mysql/customers', {
       method: 'POST',
@@ -732,16 +780,27 @@ export async function saveCustomerToMySql(
         'Content-Type': 'application/json',
         'x-tenant-slug': tenantSlug,
       },
-      body: JSON.stringify({ customer, tenantSlug }),
+      body: JSON.stringify({
+        customer,
+        tenantSlug,
+        ...(passwordChange?.newPassword
+          ? {
+              currentPassword: passwordChange.currentPassword || '',
+              newPassword: passwordChange.newPassword,
+            }
+          : {}),
+      }),
     });
     const json = await res.json().catch(() => ({}));
     return {
       success: Boolean(res.ok && json.success),
       customer: json.customer,
       source: json.source,
+      message: json.message,
+      wrongPassword: Boolean(json.wrongPassword),
     };
-  } catch {
-    return { success: false };
+  } catch (err: any) {
+    return { success: false, message: err?.message || 'Gagal menghubungi server database.' };
   }
 }
 

@@ -706,6 +706,8 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
           currentAddress?.phone?.trim() ||
           activeCustomerAccount?.phone ||
           '',
+        customerEmail: resolvedCustomerEmail || '',
+        tenantSlug: currentSlug || 'default',
         deviceSessionId: visitorId,
         address: effectiveDeliveryType !== 'pickup' ? {
           ...currentAddress,

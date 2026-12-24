@@ -3829,136 +3829,331 @@ async function startServer() {
     }
   });
 
-  // GET /api/mysql/orders - Ambil daftar pesanan dari MySQL
+  const ORDERS_FALLBACK_FILE = path.join(process.cwd(), 'data', 'orders.json');
+
+  function readOrdersFallbackFile(): any[] {
+    try {
+      if (!fs.existsSync(ORDERS_FALLBACK_FILE)) return [];
+      const raw = fs.readFileSync(ORDERS_FALLBACK_FILE, 'utf-8');
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function writeOrdersFallbackFile(list: any[]) {
+    try {
+      const dir = path.dirname(ORDERS_FALLBACK_FILE);
+      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(ORDERS_FALLBACK_FILE, JSON.stringify(list, null, 2), 'utf-8');
+    } catch (_) {}
+  }
+
+  async function ensureOrdersTableInMySql(): Promise<boolean> {
+    const createRes = await executeRealMySqlQuery(`
+      CREATE TABLE IF NOT EXISTS orders (
+        id VARCHAR(64) PRIMARY KEY,
+        tenant_slug VARCHAR(64) NOT NULL DEFAULT 'default',
+        order_number VARCHAR(100),
+        customer_id VARCHAR(64),
+        customer_name VARCHAR(150),
+        customer_phone VARCHAR(50),
+        customer_email VARCHAR(150),
+        customer_address TEXT,
+        delivery_type VARCHAR(30) DEFAULT 'delivery',
+        store_name VARCHAR(150),
+        total_amount DECIMAL(15,2) DEFAULT 0.00,
+        discount_amount DECIMAL(15,2) DEFAULT 0.00,
+        delivery_fee DECIMAL(15,2) DEFAULT 0.00,
+        tax_amount DECIMAL(15,2) DEFAULT 0.00,
+        points_used INT DEFAULT 0,
+        points_earned INT DEFAULT 0,
+        final_amount DECIMAL(15,2) DEFAULT 0.00,
+        payment_method VARCHAR(50) DEFAULT 'CASH',
+        payment_status VARCHAR(50) DEFAULT 'COMPLETED',
+        order_status VARCHAR(50) DEFAULT 'COMPLETED',
+        cashier_name VARCHAR(100),
+        store_id VARCHAR(64),
+        items JSON,
+        order_payload LONGTEXT,
+        notes TEXT,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        INDEX idx_orders_tenant (tenant_slug),
+        INDEX idx_orders_cust_id (customer_id),
+        INDEX idx_orders_cust_phone (customer_phone),
+        INDEX idx_orders_cust_email (customer_email)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    `);
+    if (!createRes.ok) return false;
+
+    const alterStatements = [
+      'ALTER TABLE orders ADD COLUMN customer_id VARCHAR(64)',
+      'ALTER TABLE orders ADD COLUMN customer_email VARCHAR(150)',
+      "ALTER TABLE orders ADD COLUMN delivery_type VARCHAR(30) DEFAULT 'delivery'",
+      'ALTER TABLE orders ADD COLUMN store_name VARCHAR(150)',
+      'ALTER TABLE orders ADD COLUMN delivery_fee DECIMAL(15,2) DEFAULT 0.00',
+      'ALTER TABLE orders ADD COLUMN points_used INT DEFAULT 0',
+      'ALTER TABLE orders ADD COLUMN points_earned INT DEFAULT 0',
+      'ALTER TABLE orders ADD COLUMN order_payload LONGTEXT',
+    ];
+    for (const stmt of alterStatements) {
+      await executeRealMySqlQuery(stmt).catch(() => {});
+    }
+    return true;
+  }
+
+  function mapOrderRowToClient(r: any) {
+    let parsedPayload: any = null;
+    try {
+      if (r.order_payload) {
+        parsedPayload = typeof r.order_payload === 'string' ? JSON.parse(r.order_payload) : r.order_payload;
+      }
+    } catch (_) {}
+
+    let parsedItems: any[] = [];
+    try {
+      parsedItems = typeof r.items === 'string' ? JSON.parse(r.items) : (r.items || []);
+    } catch (_) {}
+
+    const tenantSlug = String(r.tenant_slug || parsedPayload?.tenantSlug || 'default').toLowerCase().trim() || 'default';
+    const fallbackStore = {
+      id: r.store_id || parsedPayload?.store?.id || 'str_01',
+      slug: tenantSlug,
+      name: r.store_name || parsedPayload?.store?.name || (tenantSlug !== 'default' ? `${tenantSlug}.lapakoke.com` : 'LapakOke'),
+      code: parsedPayload?.store?.code || 'TO-01',
+      address: parsedPayload?.store?.address || '',
+      city: parsedPayload?.store?.city || '',
+      distanceKm: parsedPayload?.store?.distanceKm ?? 0.7,
+      is24Hours: parsedPayload?.store?.is24Hours ?? true,
+      isOpen: parsedPayload?.store?.isOpen ?? true,
+      openHours: parsedPayload?.store?.openHours || '24 Jam',
+      phone: parsedPayload?.store?.phone || '',
+      whatsapp: parsedPayload?.store?.whatsapp || '',
+      readyForPickup: true,
+      readyForDelivery: true,
+      deliveryFee: Number(r.delivery_fee ?? parsedPayload?.deliveryFee ?? 0),
+      minOrder: parsedPayload?.store?.minOrder ?? 0,
+    };
+
+    const createdAtIso = r.created_at
+      ? new Date(r.created_at).toISOString()
+      : (parsedPayload?.createdAt || new Date().toISOString());
+
+    if (parsedPayload && typeof parsedPayload === 'object' && parsedPayload.id) {
+      return {
+        ...parsedPayload,
+        id: r.id || parsedPayload.id,
+        orderNumber: r.order_number || parsedPayload.orderNumber || r.id,
+        tenantSlug,
+        store: parsedPayload.store || fallbackStore,
+        customerId: r.customer_id || parsedPayload.customerId || '',
+        customerName: r.customer_name || parsedPayload.customerName || 'Pelanggan Toko',
+        customerPhone: r.customer_phone || parsedPayload.customerPhone || '',
+        customerEmail: r.customer_email || parsedPayload.customerEmail || '',
+        deliveryType: r.delivery_type || parsedPayload.deliveryType || 'delivery',
+        status: r.order_status || parsedPayload.status || 'processing',
+        paymentStatus: r.payment_status || parsedPayload.paymentStatus || 'paid',
+        paymentMethod: r.payment_method || parsedPayload.paymentMethod || 'qris',
+        subtotal: Number(parsedPayload.subtotal ?? r.total_amount ?? 0),
+        deliveryFee: Number(r.delivery_fee ?? parsedPayload.deliveryFee ?? 0),
+        discountAmount: Number(r.discount_amount ?? parsedPayload.discountAmount ?? 0),
+        pointsUsed: Number(r.points_used ?? parsedPayload.pointsUsed ?? 0),
+        pointsEarned: Number(r.points_earned ?? parsedPayload.pointsEarned ?? 0),
+        total: Number(r.final_amount ?? parsedPayload.total ?? r.total_amount ?? 0),
+        items: Array.isArray(parsedPayload.items) && parsedPayload.items.length > 0 ? parsedPayload.items : parsedItems,
+        customerNotes: r.notes ?? parsedPayload.customerNotes ?? '',
+        createdAt: createdAtIso,
+      };
+    }
+
+    return {
+      id: r.id,
+      orderNumber: r.order_number || r.id,
+      tenantSlug,
+      date: createdAtIso,
+      createdAt: createdAtIso,
+      customerId: r.customer_id || '',
+      customerName: r.customer_name || 'Pelanggan Toko',
+      customerPhone: r.customer_phone || '',
+      customerEmail: r.customer_email || '',
+      customerAddress: r.customer_address || '',
+      total: Number(r.final_amount ?? r.total_amount ?? 0),
+      subtotal: Number(r.total_amount ?? 0),
+      deliveryFee: Number(r.delivery_fee ?? 0),
+      discountAmount: Number(r.discount_amount ?? 0),
+      pointsUsed: Number(r.points_used ?? 0),
+      pointsEarned: Number(r.points_earned ?? 0),
+      paymentMethod: r.payment_method || 'qris',
+      paymentStatus: r.payment_status || 'paid',
+      status: r.order_status || 'completed',
+      store: fallbackStore,
+      deliveryType: r.delivery_type || 'delivery',
+      items: parsedItems,
+      customerNotes: r.notes || '',
+      trackingSteps: [],
+    };
+  }
+
+  function orderMatchesCustomer(order: any, criteria: { customerId?: string; phone?: string; email?: string }): boolean {
+    const cleanCustId = String(criteria.customerId || '').trim().toLowerCase();
+    const normPhone = normalizeCustomerPhoneServer(criteria.phone);
+    const cleanEmail = String(criteria.email || '').trim().toLowerCase();
+    const isRealEmail = Boolean(cleanEmail && cleanEmail.includes('@') && !cleanEmail.endsWith('@pelanggan.lapakoke.com'));
+
+    const ordCustId = String(order.customerId || order.customer_id || '').trim().toLowerCase();
+    const ordPhone = normalizeCustomerPhoneServer(order.customerPhone || order.customer_phone || order.address?.phone);
+    const ordEmail = String(order.customerEmail || order.customer_email || '').trim().toLowerCase();
+
+    if (cleanCustId && cleanCustId !== 'guest' && ordCustId && ordCustId === cleanCustId) {
+      return true;
+    }
+    if (normPhone.length >= 8 && ordPhone && ordPhone === normPhone) {
+      return true;
+    }
+    if (isRealEmail && ordEmail && ordEmail === cleanEmail) {
+      return true;
+    }
+    return false;
+  }
+
+  // GET /api/mysql/orders - Ambil daftar pesanan dari MySQL / fallback server
   app.get('/api/mysql/orders', async (req, res) => {
     try {
-      const tenantSlug = String(req.query.tenantSlug || 'default');
-      const pool = getMySqlPool();
-      try {
-        await pool.query(`
-          CREATE TABLE IF NOT EXISTS orders (
-            id VARCHAR(64) PRIMARY KEY,
-            tenant_slug VARCHAR(64) NOT NULL DEFAULT 'default',
-            order_number VARCHAR(100),
-            customer_name VARCHAR(150),
-            customer_phone VARCHAR(50),
-            customer_address TEXT,
-            total_amount DECIMAL(15,2) DEFAULT 0.00,
-            discount_amount DECIMAL(15,2) DEFAULT 0.00,
-            tax_amount DECIMAL(15,2) DEFAULT 0.00,
-            final_amount DECIMAL(15,2) DEFAULT 0.00,
-            payment_method VARCHAR(50) DEFAULT 'CASH',
-            payment_status VARCHAR(50) DEFAULT 'COMPLETED',
-            order_status VARCHAR(50) DEFAULT 'COMPLETED',
-            cashier_name VARCHAR(100),
-            store_id VARCHAR(64),
-            items JSON,
-            notes TEXT,
-            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-            INDEX idx_orders_tenant (tenant_slug)
-          ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-        `);
-      } catch (_) {}
+      const tenantSlug = String(req.query.tenantSlug || req.headers['x-tenant-slug'] || 'default').toLowerCase().trim() || 'default';
+      const allTenants = String(req.query.allTenants || '').toLowerCase() === 'true';
+      const mysqlReady = await ensureOrdersTableInMySql();
 
-      const [rows]: any = await pool.query(
-        'SELECT * FROM orders WHERE tenant_slug = ? ORDER BY created_at DESC LIMIT 200',
-        [tenantSlug]
-      );
-      const orders = rows.map((r: any) => {
-        let parsedItems = [];
-        try {
-          parsedItems = typeof r.items === 'string' ? JSON.parse(r.items) : (r.items || []);
-        } catch (_) {}
+      if (mysqlReady) {
+        const qRes = allTenants
+          ? await executeRealMySqlQuery<any[]>('SELECT * FROM orders ORDER BY created_at DESC LIMIT 500')
+          : await executeRealMySqlQuery<any[]>('SELECT * FROM orders WHERE tenant_slug = ? ORDER BY created_at DESC LIMIT 300', [tenantSlug]);
+        if (qRes.ok) {
+          const orders = (qRes.rows || []).map(mapOrderRowToClient);
+          return res.json({ success: true, source: 'mysql', count: orders.length, orders });
+        }
+      }
 
-        const fallbackStore = {
-          id: r.store_id || 'str_01',
-          name: 'LapakOke - Sudirman Thamrin',
-          code: 'TO-SDM01',
-          address: 'Jl. Jendral Sudirman No. 18, Menteng',
-          city: 'Jakarta Pusat',
-          distanceKm: 0.7,
-          is24Hours: true,
-          isOpen: true,
-          openHours: '24 Jam Nonstop',
-          phone: '0812-3456-7890',
-          whatsapp: '0812-3456-7890',
-          readyForPickup: true,
-          readyForDelivery: true,
-          deliveryFee: 6000,
-          minOrder: 15000,
-        };
-
-        return {
-          id: r.id,
-          orderNumber: r.order_number || r.id,
-          date: r.created_at ? new Date(r.created_at).toISOString() : new Date().toISOString(),
-          createdAt: r.created_at ? new Date(r.created_at).toISOString() : new Date().toISOString(),
-          customerName: r.customer_name || 'Pelanggan Toko',
-          customerPhone: r.customer_phone || '',
-          customerAddress: r.customer_address || '',
-          total: Number(r.total_amount) || 0,
-          subtotal: Number(r.total_amount) || 0,
-          discount: Number(r.discount_amount) || 0,
-          discountAmount: Number(r.discount_amount) || 0,
-          tax: Number(r.tax_amount) || 0,
-          finalTotal: Number(r.final_amount) || Number(r.total_amount) || 0,
-          paymentMethod: r.payment_method || 'qris',
-          paymentStatus: r.payment_status || 'paid',
-          status: r.order_status || 'completed',
-          cashierName: r.cashier_name || '',
-          storeId: r.store_id || 'str_01',
-          store: fallbackStore,
-          deliveryType: 'delivery',
-          items: parsedItems,
-          notes: r.notes || '',
-        };
-      });
-      res.json({ success: true, count: orders.length, orders });
+      const fallback = readOrdersFallbackFile();
+      const filtered = allTenants
+        ? fallback
+        : fallback.filter((o) => String(o.tenant_slug || o.tenantSlug || 'default').toLowerCase().trim() === tenantSlug);
+      const orders = filtered
+        .sort((a, b) => new Date(b.created_at || b.createdAt || 0).getTime() - new Date(a.created_at || a.createdAt || 0).getTime())
+        .map(mapOrderRowToClient);
+      return res.json({ success: true, source: 'server_file', count: orders.length, orders });
     } catch (err: any) {
       res.status(500).json({ success: false, message: err.message, orders: [] });
     }
   });
 
-  // POST /api/mysql/orders - Simpan transaksi pesanan ke MySQL
+  // POST /api/mysql/orders - Simpan transaksi pesanan ke MySQL / fallback server
   app.post('/api/mysql/orders', async (req, res) => {
     try {
-      const { order, tenantSlug = 'default' } = req.body;
+      const { order, tenantSlug: rawSlug } = req.body || {};
       if (!order || !order.id) {
         return res.status(400).json({ success: false, message: 'Data order tidak valid' });
       }
-      const pool = getMySqlPool();
-      await pool.query(
-        `INSERT INTO orders (
-          id, tenant_slug, order_number, customer_name, customer_phone, customer_address,
-          total_amount, discount_amount, tax_amount, final_amount, payment_method,
-          payment_status, order_status, cashier_name, store_id, items, notes
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON DUPLICATE KEY UPDATE
-          payment_status = VALUES(payment_status),
-          order_status = VALUES(order_status),
-          notes = VALUES(notes)`,
-        [
-          order.id,
-          tenantSlug,
-          order.orderNumber || order.id,
-          order.customerName || '',
-          order.customerPhone || '',
-          order.customerAddress || '',
-          order.total || 0,
-          order.discount || 0,
-          order.tax || 0,
-          order.finalTotal || order.total || 0,
-          order.paymentMethod || 'CASH',
-          order.paymentStatus || 'COMPLETED',
-          order.status || 'COMPLETED',
-          order.cashierName || '',
-          order.storeId || '',
-          JSON.stringify(order.items || []),
-          order.notes || '',
-        ]
-      );
-      res.json({ success: true, message: 'Pesanan berhasil disimpan ke MySQL' });
+      const tenantSlug = String(order.tenantSlug || rawSlug || req.headers['x-tenant-slug'] || 'default').toLowerCase().trim() || 'default';
+      const addressText = typeof order.customerAddress === 'string' && order.customerAddress
+        ? order.customerAddress
+        : [order.address?.fullAddress, order.address?.city].filter(Boolean).join(', ');
+      const normOrderPhone = normalizeCustomerPhoneServer(order.customerPhone || order.address?.phone || '');
+      const normalizedOrderPayload = {
+        ...order,
+        tenantSlug,
+        customerPhone: normOrderPhone || order.customerPhone || order.address?.phone || '',
+      };
+      const storeName = order.store?.name || (tenantSlug !== 'default' ? `${tenantSlug}.lapakoke.com` : 'LapakOke');
+
+      const mysqlReady = await ensureOrdersTableInMySql();
+      if (mysqlReady) {
+        const insRes = await executeRealMySqlQuery(
+          `INSERT INTO orders (
+            id, tenant_slug, order_number, customer_id, customer_name, customer_phone, customer_email,
+            customer_address, delivery_type, store_name, total_amount, discount_amount, delivery_fee,
+            tax_amount, points_used, points_earned, final_amount, payment_method, payment_status,
+            order_status, cashier_name, store_id, items, order_payload, notes
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON DUPLICATE KEY UPDATE
+            customer_id = COALESCE(NULLIF(VALUES(customer_id), ''), customer_id),
+            customer_email = COALESCE(NULLIF(VALUES(customer_email), ''), customer_email),
+            payment_status = VALUES(payment_status),
+            order_status = VALUES(order_status),
+            order_payload = VALUES(order_payload),
+            notes = VALUES(notes)`,
+          [
+            order.id,
+            tenantSlug,
+            order.orderNumber || order.id,
+            order.customerId || '',
+            order.customerName || order.address?.recipientName || '',
+            normOrderPhone || order.customerPhone || '',
+            String(order.customerEmail || '').trim().toLowerCase(),
+            addressText || '',
+            order.deliveryType || 'delivery',
+            storeName,
+            Number(order.subtotal ?? order.total ?? 0),
+            Number(order.discountAmount ?? order.discount ?? 0),
+            Number(order.deliveryFee ?? 0),
+            Number(order.tax ?? 0),
+            Number(order.pointsUsed ?? 0),
+            Number(order.pointsEarned ?? 0),
+            Number(order.total ?? order.finalTotal ?? 0),
+            order.paymentMethod || 'CASH',
+            order.paymentStatus || 'paid',
+            order.status || 'processing',
+            order.cashierName || '',
+            order.store?.id || order.storeId || '',
+            JSON.stringify(order.items || []),
+            JSON.stringify(normalizedOrderPayload),
+            order.customerNotes || order.notes || '',
+          ]
+        );
+        if (insRes.ok) {
+          return res.json({ success: true, source: 'mysql', message: 'Pesanan berhasil disimpan ke MySQL' });
+        }
+      }
+
+      // Fallback file server (jika MySQL sedang offline)
+      const list = readOrdersFallbackFile();
+      const nowIso = order.createdAt || new Date().toISOString();
+      const record = {
+        id: order.id,
+        tenant_slug: tenantSlug,
+        order_number: order.orderNumber || order.id,
+        customer_id: order.customerId || '',
+        customer_name: order.customerName || order.address?.recipientName || '',
+        customer_phone: normOrderPhone || order.customerPhone || '',
+        customer_email: String(order.customerEmail || '').trim().toLowerCase(),
+        customer_address: addressText || '',
+        delivery_type: order.deliveryType || 'delivery',
+        store_name: storeName,
+        total_amount: Number(order.subtotal ?? order.total ?? 0),
+        discount_amount: Number(order.discountAmount ?? order.discount ?? 0),
+        delivery_fee: Number(order.deliveryFee ?? 0),
+        points_used: Number(order.pointsUsed ?? 0),
+        points_earned: Number(order.pointsEarned ?? 0),
+        final_amount: Number(order.total ?? order.finalTotal ?? 0),
+        payment_method: order.paymentMethod || 'CASH',
+        payment_status: order.paymentStatus || 'paid',
+        order_status: order.status || 'processing',
+        store_id: order.store?.id || order.storeId || '',
+        items: order.items || [],
+        order_payload: normalizedOrderPayload,
+        notes: order.customerNotes || order.notes || '',
+        created_at: nowIso,
+        updated_at: new Date().toISOString(),
+      };
+      const idx = list.findIndex((o) => o.id === order.id);
+      if (idx >= 0) {
+        list[idx] = { ...list[idx], ...record, created_at: list[idx].created_at || nowIso };
+      } else {
+        list.unshift(record);
+      }
+      writeOrdersFallbackFile(list);
+      return res.json({ success: true, source: 'server_file', message: 'Pesanan tersimpan di server (fallback MySQL offline).' });
     } catch (err: any) {
       res.status(500).json({ success: false, message: err.message });
     }
@@ -5417,6 +5612,7 @@ async function startServer() {
 
     return {
       id: row.id,
+      tenantSlug: row.tenant_slug || row.tenantSlug || 'default',
       name: row.name || '',
       phone: cleanPhone,
       email: row.email || '',
@@ -5447,21 +5643,63 @@ async function startServer() {
     };
   }
 
-  async function loadCustomerRows(tenantSlug: string): Promise<{ source: 'mysql' | 'server_file'; rows: any[] }> {
+  function flattenAndDedupeFallbackCustomers(fallbackMap: Record<string, any[]>): any[] {
+    const merged: any[] = [];
+    for (const key of Object.keys(fallbackMap)) {
+      const list = Array.isArray(fallbackMap[key]) ? fallbackMap[key] : [];
+      for (const row of list) {
+        if (!row) continue;
+        const normPhone = normalizeCustomerPhoneServer(row.phone);
+        const emailLower = String(row.email || '').trim().toLowerCase();
+        const isRealEmail = Boolean(emailLower && !emailLower.endsWith('@pelanggan.lapakoke.com'));
+        const existingIdx = merged.findIndex((m) => {
+          if (m.id && row.id && m.id === row.id) return true;
+          if (normPhone.length >= 8 && normalizeCustomerPhoneServer(m.phone) === normPhone) return true;
+          if (isRealEmail && String(m.email || '').trim().toLowerCase() === emailLower) return true;
+          return false;
+        });
+        if (existingIdx >= 0) {
+          const prevTime = new Date(merged[existingIdx].updated_at || merged[existingIdx].created_at || 0).getTime();
+          const curTime = new Date(row.updated_at || row.created_at || 0).getTime();
+          if (curTime >= prevTime) {
+            merged[existingIdx] = { ...merged[existingIdx], ...row };
+          }
+        } else {
+          merged.push({ ...row, tenant_slug: row.tenant_slug || key || 'default' });
+        }
+      }
+    }
+    return merged.sort(
+      (a, b) => new Date(b.updated_at || b.created_at || 0).getTime() - new Date(a.updated_at || a.created_at || 0).getTime()
+    );
+  }
+
+  async function loadCustomerRows(
+    tenantSlug: string,
+    allTenants: boolean = true
+  ): Promise<{ source: 'mysql' | 'server_file'; rows: any[] }> {
     const slug = (tenantSlug || 'default').toLowerCase().trim() || 'default';
     const mysqlReady = await ensureCustomersTableInMySql();
 
     if (mysqlReady) {
-      const res = await executeRealMySqlQuery<any[]>(
-        'SELECT * FROM customers WHERE tenant_slug = ? ORDER BY updated_at DESC, created_at DESC',
-        [slug]
-      );
+      const res = allTenants
+        ? await executeRealMySqlQuery<any[]>('SELECT * FROM customers ORDER BY updated_at DESC, created_at DESC')
+        : await executeRealMySqlQuery<any[]>(
+            'SELECT * FROM customers WHERE tenant_slug = ? ORDER BY updated_at DESC, created_at DESC',
+            [slug]
+          );
       if (res.ok) {
         return { source: 'mysql', rows: res.rows || [] };
       }
     }
 
     const fallbackMap = readCustomersFallbackFile();
+    if (allTenants) {
+      return {
+        source: 'server_file',
+        rows: flattenAndDedupeFallbackCustomers(fallbackMap),
+      };
+    }
     return {
       source: 'server_file',
       rows: Array.isArray(fallbackMap[slug]) ? fallbackMap[slug] : [],
@@ -5486,11 +5724,12 @@ async function startServer() {
     return false;
   }
 
-  // GET /api/mysql/customers - Ambil daftar pelanggan / member
+  // GET /api/mysql/customers - Ambil daftar pelanggan / member (global lintas domain & subdomain secara default)
   app.get('/api/mysql/customers', async (req, res) => {
     try {
       const tenantSlug = String(req.query.tenantSlug || req.headers['x-tenant-slug'] || 'default').toLowerCase().trim() || 'default';
-      const { source, rows } = await loadCustomerRows(tenantSlug);
+      const allTenants = String(req.query.allTenants || 'true').toLowerCase() !== 'false';
+      const { source, rows } = await loadCustomerRows(tenantSlug, allTenants);
       const customers = rows.map(sanitizeCustomerRowForClient);
       res.json({ success: true, source, count: customers.length, customers });
     } catch (err: any) {
@@ -5498,15 +5737,85 @@ async function startServer() {
     }
   });
 
-  // GET /api/mysql/customers/lookup - Cari pelanggan lama berdasarkan No. HP / Email / Nomor Member
+  // GET /api/mysql/customers/orders - Ambil riwayat belanja pelanggan lintas semua domain & subdomain
+  app.get('/api/mysql/customers/orders', async (req, res) => {
+    try {
+      const customerId = String(req.query.customerId || '').trim();
+      const phone = String(req.query.phone || '').trim();
+      const email = String(req.query.email || '').trim().toLowerCase();
+      const tenantSlug = String(req.query.tenantSlug || req.headers['x-tenant-slug'] || 'default').toLowerCase().trim() || 'default';
+      const allTenants = String(req.query.allTenants || 'true').toLowerCase() !== 'false';
+
+      const normPhone = normalizeCustomerPhoneServer(phone);
+      const isRealEmail = Boolean(email && email.includes('@') && !email.endsWith('@pelanggan.lapakoke.com'));
+
+      if (!customerId && normPhone.length < 8 && !isRealEmail) {
+        return res.json({ success: true, count: 0, orders: [] });
+      }
+
+      const mysqlReady = await ensureOrdersTableInMySql();
+      if (mysqlReady) {
+        const whereParts: string[] = [];
+        const params: any[] = [];
+
+        if (customerId && customerId !== 'guest') {
+          whereParts.push('customer_id = ?');
+          params.push(customerId);
+        }
+        if (normPhone.length >= 8) {
+          const intlPhone = normPhone.startsWith('0') ? '62' + normPhone.slice(1) : normPhone;
+          whereParts.push('REPLACE(REPLACE(REPLACE(COALESCE(customer_phone, ""), "-", ""), " ", ""), "+", "") IN (?, ?)');
+          params.push(normPhone, intlPhone);
+        }
+        if (isRealEmail) {
+          whereParts.push('LOWER(COALESCE(customer_email, "")) = ?');
+          params.push(email);
+        }
+
+        if (whereParts.length === 0) {
+          return res.json({ success: true, source: 'mysql', count: 0, orders: [] });
+        }
+
+        const sql = allTenants
+          ? `SELECT * FROM orders WHERE (${whereParts.join(' OR ')}) ORDER BY created_at DESC LIMIT 300`
+          : `SELECT * FROM orders WHERE tenant_slug = ? AND (${whereParts.join(' OR ')}) ORDER BY created_at DESC LIMIT 300`;
+        const sqlParams = allTenants ? params : [tenantSlug, ...params];
+        const qRes = await executeRealMySqlQuery<any[]>(sql, sqlParams);
+        if (qRes.ok) {
+          const orders = (qRes.rows || []).map(mapOrderRowToClient);
+          return res.json({ success: true, source: 'mysql', count: orders.length, orders });
+        }
+      }
+
+      // Fallback file server (lintas semua domain & subdomain jika allTenants=true)
+      const allFallback = readOrdersFallbackFile();
+      const matchedOrders = allFallback
+        .filter((o) => {
+          if (!allTenants && String(o.tenant_slug || o.tenantSlug || 'default').toLowerCase().trim() !== tenantSlug) {
+            return false;
+          }
+          const mapped = mapOrderRowToClient(o);
+          return orderMatchesCustomer(mapped, { customerId, phone, email });
+        })
+        .sort((a, b) => new Date(b.created_at || b.createdAt || 0).getTime() - new Date(a.created_at || a.createdAt || 0).getTime())
+        .map(mapOrderRowToClient);
+
+      return res.json({ success: true, source: 'server_file', count: matchedOrders.length, orders: matchedOrders });
+    } catch (err: any) {
+      res.status(500).json({ success: false, message: err.message, orders: [] });
+    }
+  });
+
+  // GET /api/mysql/customers/lookup - Cari pelanggan lama lintas semua domain & subdomain berdasarkan No. HP / Email / Nomor Member
   app.get('/api/mysql/customers/lookup', async (req, res) => {
     try {
       const tenantSlug = String(req.query.tenantSlug || req.headers['x-tenant-slug'] || 'default').toLowerCase().trim() || 'default';
+      const allTenants = String(req.query.allTenants || 'true').toLowerCase() !== 'false';
       const query = String(req.query.query || req.query.phone || req.query.email || '').trim();
       if (!query) {
         return res.json({ success: true, found: false, customer: null });
       }
-      const { source, rows } = await loadCustomerRows(tenantSlug);
+      const { source, rows } = await loadCustomerRows(tenantSlug, allTenants);
       const matched = rows.find((r) => matchCustomerRowByQuery(r, query));
       if (!matched) {
         return res.json({ success: true, source, found: false, customer: null });
@@ -5522,10 +5831,10 @@ async function startServer() {
     }
   });
 
-  // POST /api/mysql/customers - Simpan / perbarui data pelanggan atau daftar pelanggan
+  // POST /api/mysql/customers - Simpan / perbarui data pelanggan (berlaku global lintas domain & subdomain)
   app.post('/api/mysql/customers', async (req, res) => {
     try {
-      const { customer, customers: bodyCustomers, tenantSlug: rawSlug } = req.body || {};
+      const { customer, customers: bodyCustomers, tenantSlug: rawSlug, currentPassword, newPassword } = req.body || {};
       const tenantSlug = String(rawSlug || req.headers['x-tenant-slug'] || 'default').toLowerCase().trim() || 'default';
       const incomingList: any[] = Array.isArray(bodyCustomers)
         ? bodyCustomers
@@ -5533,6 +5842,12 @@ async function startServer() {
 
       if (incomingList.length === 0) {
         return res.status(400).json({ success: false, message: 'Data pelanggan tidak boleh kosong.' });
+      }
+
+      const cleanNewPass = String(newPassword ?? '').trim();
+      const cleanCurrPass = String(currentPassword ?? '').trim();
+      if (cleanNewPass && cleanNewPass.length < 4) {
+        return res.status(400).json({ success: false, message: 'Password / PIN baru minimal 4 karakter.' });
       }
 
       const mysqlReady = await ensureCustomersTableInMySql();
@@ -5543,23 +5858,38 @@ async function startServer() {
           if (!c || (!c.name && !c.phone && !c.email)) continue;
           const normPhone = normalizeCustomerPhoneServer(c.phone);
           const cleanEmail = String(c.email || '').trim().toLowerCase();
+          const isRealEmail = Boolean(cleanEmail && !cleanEmail.endsWith('@pelanggan.lapakoke.com'));
           const candidateId = c.id || (normPhone ? `cust_${normPhone}` : `cust_${Date.now()}`);
 
           const existingRes = await executeRealMySqlQuery<any[]>(
-            'SELECT * FROM customers WHERE tenant_slug = ? AND (id = ? OR (? <> "" AND REPLACE(REPLACE(REPLACE(phone, "-", ""), " ", ""), "+", "") IN (?, ?)) OR (? <> "" AND LOWER(email) = ?)) LIMIT 1',
+            'SELECT * FROM customers WHERE id = ? OR (? <> "" AND REPLACE(REPLACE(REPLACE(COALESCE(phone, ""), "-", ""), " ", ""), "+", "") IN (?, ?)) OR (? <> "" AND LOWER(COALESCE(email, "")) = ?) ORDER BY updated_at DESC LIMIT 1',
             [
-              tenantSlug,
               candidateId,
               normPhone,
               normPhone,
               normPhone.startsWith('0') ? '62' + normPhone.slice(1) : normPhone,
-              cleanEmail,
-              cleanEmail,
+              isRealEmail ? cleanEmail : '',
+              isRealEmail ? cleanEmail : '',
             ]
           );
           const existing = existingRes.ok && existingRes.rows?.[0] ? existingRes.rows[0] : null;
           const finalId = existing?.id || candidateId;
-          const finalPin = String(c.pin || c.password || existing?.pin || '').trim();
+          const finalTenantSlug = existing?.tenant_slug || tenantSlug;
+
+          const existingPin = String(existing?.pin || '').trim();
+          let finalPin = existingPin;
+          if (cleanNewPass && incomingList.length === 1) {
+            if (existingPin && cleanCurrPass !== existingPin) {
+              return res.status(401).json({
+                success: false,
+                wrongPassword: true,
+                message: 'Password / PIN saat ini tidak sesuai.',
+              });
+            }
+            finalPin = cleanNewPass;
+          } else {
+            finalPin = String(c.pin || c.password || existingPin || '').trim();
+          }
 
           await executeRealMySqlQuery(
             `INSERT INTO customers (
@@ -5570,7 +5900,7 @@ async function startServer() {
             ON DUPLICATE KEY UPDATE
               name = COALESCE(NULLIF(VALUES(name), ''), name),
               phone = COALESCE(NULLIF(VALUES(phone), ''), phone),
-              email = COALESCE(NULLIF(VALUES(email), ''), email),
+              email = VALUES(email),
               address = VALUES(address),
               city = VALUES(city),
               detail_note = VALUES(detail_note),
@@ -5591,10 +5921,10 @@ async function startServer() {
               last_login = COALESCE(NULLIF(VALUES(last_login), ''), last_login)`,
             [
               finalId,
-              tenantSlug,
+              finalTenantSlug,
               c.name || existing?.name || 'Pelanggan',
               normPhone || c.phone || existing?.phone || '',
-              c.email ?? existing?.email ?? '',
+              c.email !== undefined ? String(c.email).trim() : (existing?.email ?? ''),
               c.address ?? existing?.address ?? '',
               c.city ?? existing?.city ?? '',
               c.detailNote ?? c.notes ?? existing?.detail_note ?? '',
@@ -5618,8 +5948,8 @@ async function startServer() {
           );
 
           const refreshed = await executeRealMySqlQuery<any[]>(
-            'SELECT * FROM customers WHERE id = ? AND tenant_slug = ? LIMIT 1',
-            [finalId, tenantSlug]
+            'SELECT * FROM customers WHERE id = ? LIMIT 1',
+            [finalId]
           );
           if (refreshed.ok && refreshed.rows?.[0]) {
             savedClients.push(sanitizeCustomerRowForClient(refreshed.rows[0]));
@@ -5631,65 +5961,95 @@ async function startServer() {
           source: 'mysql',
           customer: savedClients[0] || null,
           customers: savedClients,
+          message: cleanNewPass ? 'Profil & Password baru berhasil disimpan ke MySQL.' : 'Profil pelanggan berhasil disimpan ke MySQL.',
         });
       }
 
-      // Fallback file server (jika MySQL sedang offline)
+      // Fallback file server (lintas semua domain & subdomain jika MySQL offline)
       const fallbackMap = readCustomersFallbackFile();
-      const list = Array.isArray(fallbackMap[tenantSlug]) ? fallbackMap[tenantSlug] : [];
+      if (!Array.isArray(fallbackMap[tenantSlug])) {
+        fallbackMap[tenantSlug] = [];
+      }
 
       for (const c of incomingList) {
         if (!c || (!c.name && !c.phone && !c.email)) continue;
         const normPhone = normalizeCustomerPhoneServer(c.phone);
         const cleanEmail = String(c.email || '').trim().toLowerCase();
+        const isRealEmail = Boolean(cleanEmail && !cleanEmail.endsWith('@pelanggan.lapakoke.com'));
         const candidateId = c.id || (normPhone ? `cust_${normPhone}` : `cust_${Date.now()}`);
 
-        const idx = list.findIndex((row: any) => {
-          if (row.id === candidateId) return true;
-          if (normPhone && normalizeCustomerPhoneServer(row.phone) === normPhone) return true;
-          if (cleanEmail && String(row.email || '').trim().toLowerCase() === cleanEmail) return true;
-          return false;
-        });
+        let foundKey = tenantSlug;
+        let foundIdx = -1;
+        let prev: any = null;
+        for (const k of Object.keys(fallbackMap)) {
+          const arr = Array.isArray(fallbackMap[k]) ? fallbackMap[k] : [];
+          const i = arr.findIndex((row: any) => {
+            if (!row) return false;
+            if (row.id === candidateId) return true;
+            if (normPhone.length >= 8 && normalizeCustomerPhoneServer(row.phone) === normPhone) return true;
+            if (isRealEmail && String(row.email || '').trim().toLowerCase() === cleanEmail) return true;
+            return false;
+          });
+          if (i >= 0) {
+            foundKey = k;
+            foundIdx = i;
+            prev = arr[i];
+            break;
+          }
+        }
 
-        const prev = idx >= 0 ? list[idx] : {};
+        const existingPin = String(prev?.pin || prev?.password || '').trim();
+        let finalPin = existingPin;
+        if (cleanNewPass && incomingList.length === 1) {
+          if (existingPin && cleanCurrPass !== existingPin) {
+            return res.status(401).json({
+              success: false,
+              wrongPassword: true,
+              message: 'Password / PIN saat ini tidak sesuai.',
+            });
+          }
+          finalPin = cleanNewPass;
+        } else {
+          finalPin = String(c.pin || c.password || existingPin || '').trim();
+        }
+
         const record = {
-          ...prev,
-          id: prev.id || candidateId,
-          tenant_slug: tenantSlug,
-          name: c.name ?? prev.name ?? 'Pelanggan',
-          phone: normPhone || c.phone || prev.phone || '',
-          email: c.email ?? prev.email ?? '',
-          address: c.address ?? prev.address ?? '',
-          city: c.city ?? prev.city ?? '',
-          detail_note: c.detailNote ?? c.notes ?? prev.detail_note ?? '',
-          member_number: c.memberNumber || prev.member_number || `LK-${new Date().getFullYear()}-${String(Math.floor(1000 + Math.random() * 9000))}`,
-          barcode: c.barcode || prev.barcode || (normPhone ? normPhone.slice(-8) : '00000000'),
-          points: Number(c.points ?? prev.points ?? 0),
-          stamps: Number(c.stamps ?? prev.stamps ?? 0),
-          tier: c.tier || prev.tier || 'Bronze',
-          total_spend: Number(c.totalSpent ?? c.totalSpend ?? prev.total_spend ?? 0),
-          orders_count: Number(c.ordersCount ?? prev.orders_count ?? 0),
-          status: c.status || prev.status || 'active',
-          pin: String(c.pin || c.password || prev.pin || '').trim(),
-          notes: c.notes ?? c.detailNote ?? prev.notes ?? '',
-          latitude: c.latitude ?? prev.latitude ?? null,
-          longitude: c.longitude ?? prev.longitude ?? null,
-          maps_url: c.mapsUrl ?? prev.maps_url ?? '',
-          joined_date: c.joinedDate || prev.joined_date || new Intl.DateTimeFormat('id-ID', { month: 'long', year: 'numeric' }).format(new Date()),
-          last_order_date: c.lastOrderDate || prev.last_order_date || '',
-          last_login: c.lastLogin || prev.last_login || '',
+          ...(prev || {}),
+          id: prev?.id || candidateId,
+          tenant_slug: prev?.tenant_slug || tenantSlug,
+          name: c.name ?? prev?.name ?? 'Pelanggan',
+          phone: normPhone || c.phone || prev?.phone || '',
+          email: c.email !== undefined ? String(c.email).trim() : (prev?.email ?? ''),
+          address: c.address ?? prev?.address ?? '',
+          city: c.city ?? prev?.city ?? '',
+          detail_note: c.detailNote ?? c.notes ?? prev?.detail_note ?? '',
+          member_number: c.memberNumber || prev?.member_number || `LK-${new Date().getFullYear()}-${String(Math.floor(1000 + Math.random() * 9000))}`,
+          barcode: c.barcode || prev?.barcode || (normPhone ? normPhone.slice(-8) : '00000000'),
+          points: Number(c.points ?? prev?.points ?? 0),
+          stamps: Number(c.stamps ?? prev?.stamps ?? 0),
+          tier: c.tier || prev?.tier || 'Bronze',
+          total_spend: Number(c.totalSpent ?? c.totalSpend ?? prev?.total_spend ?? 0),
+          orders_count: Number(c.ordersCount ?? prev?.orders_count ?? 0),
+          status: c.status || prev?.status || 'active',
+          pin: finalPin,
+          notes: c.notes ?? c.detailNote ?? prev?.notes ?? '',
+          latitude: c.latitude ?? prev?.latitude ?? null,
+          longitude: c.longitude ?? prev?.longitude ?? null,
+          maps_url: c.mapsUrl ?? prev?.maps_url ?? '',
+          joined_date: c.joinedDate || prev?.joined_date || new Intl.DateTimeFormat('id-ID', { month: 'long', year: 'numeric' }).format(new Date()),
+          last_order_date: c.lastOrderDate || prev?.last_order_date || '',
+          last_login: c.lastLogin || prev?.last_login || '',
           updated_at: new Date().toISOString(),
         };
 
-        if (idx >= 0) {
-          list[idx] = record;
+        if (foundIdx >= 0) {
+          fallbackMap[foundKey][foundIdx] = record;
         } else {
-          list.unshift(record);
+          fallbackMap[tenantSlug].unshift(record);
         }
         savedClients.push(sanitizeCustomerRowForClient(record));
       }
 
-      fallbackMap[tenantSlug] = list;
       writeCustomersFallbackFile(fallbackMap);
 
       return res.json({
@@ -5697,13 +6057,14 @@ async function startServer() {
         source: 'server_file',
         customer: savedClients[0] || null,
         customers: savedClients,
+        message: cleanNewPass ? 'Profil & Password baru berhasil disimpan.' : 'Profil pelanggan berhasil disimpan.',
       });
     } catch (err: any) {
       res.status(500).json({ success: false, message: err.message });
     }
   });
 
-  // POST /api/mysql/customers/login - Verifikasi login akun pelanggan terhadap MySQL / fallback
+  // POST /api/mysql/customers/login - Verifikasi login akun pelanggan lintas semua domain & subdomain
   app.post('/api/mysql/customers/login', async (req, res) => {
     try {
       const { tenantSlug: rawSlug, identifier, password, pin } = req.body || {};
@@ -5715,7 +6076,7 @@ async function startServer() {
         return res.status(400).json({ success: false, message: 'Harap masukkan No. HP / Email dan Password.' });
       }
 
-      const { source, rows } = await loadCustomerRows(tenantSlug);
+      const { source, rows } = await loadCustomerRows(tenantSlug, true);
       const matched = rows.find((r) => matchCustomerRowByQuery(r, cleanId));
 
       if (!matched) {
@@ -5750,11 +6111,14 @@ async function startServer() {
         await executeRealMySqlQuery('UPDATE customers SET last_login = ? WHERE id = ?', [nowIso, matched.id]).catch(() => {});
       } else {
         const fallbackMap = readCustomersFallbackFile();
-        if (Array.isArray(fallbackMap[tenantSlug])) {
-          const idx = fallbackMap[tenantSlug].findIndex((r: any) => r.id === matched.id);
-          if (idx >= 0) {
-            fallbackMap[tenantSlug][idx].last_login = nowIso;
-            writeCustomersFallbackFile(fallbackMap);
+        for (const k of Object.keys(fallbackMap)) {
+          if (Array.isArray(fallbackMap[k])) {
+            const idx = fallbackMap[k].findIndex((r: any) => r.id === matched.id);
+            if (idx >= 0) {
+              fallbackMap[k][idx].last_login = nowIso;
+              writeCustomersFallbackFile(fallbackMap);
+              break;
+            }
           }
         }
       }
@@ -5772,17 +6136,16 @@ async function startServer() {
     }
   });
 
-  // DELETE /api/mysql/customers/:id - Hapus pelanggan dari MySQL
+  // DELETE /api/mysql/customers/:id - Hapus pelanggan dari MySQL (global)
   app.delete('/api/mysql/customers/:id', async (req, res) => {
     try {
       const { id } = req.params;
-      const tenantSlug = String(req.query.tenantSlug || req.headers['x-tenant-slug'] || 'default').toLowerCase().trim() || 'default';
       const mysqlReady = await ensureCustomersTableInMySql();
 
       if (mysqlReady) {
         const delRes = await executeRealMySqlQuery(
-          'DELETE FROM customers WHERE id = ? AND tenant_slug = ?',
-          [id, tenantSlug]
+          'DELETE FROM customers WHERE id = ?',
+          [id]
         );
         if (delRes.ok) {
           return res.json({ success: true, source: 'mysql' });
@@ -5790,10 +6153,17 @@ async function startServer() {
       }
 
       const fallbackMap = readCustomersFallbackFile();
-      if (Array.isArray(fallbackMap[tenantSlug])) {
-        fallbackMap[tenantSlug] = fallbackMap[tenantSlug].filter((r: any) => r.id !== id);
-        writeCustomersFallbackFile(fallbackMap);
+      let changed = false;
+      for (const k of Object.keys(fallbackMap)) {
+        if (Array.isArray(fallbackMap[k])) {
+          const next = fallbackMap[k].filter((r: any) => r.id !== id);
+          if (next.length !== fallbackMap[k].length) {
+            fallbackMap[k] = next;
+            changed = true;
+          }
+        }
       }
+      if (changed) writeCustomersFallbackFile(fallbackMap);
       return res.json({ success: true, source: 'server_file' });
     } catch (err: any) {
       res.status(500).json({ success: false, message: err.message });

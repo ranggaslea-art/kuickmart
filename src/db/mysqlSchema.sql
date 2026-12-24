@@ -96,12 +96,19 @@ CREATE TABLE IF NOT EXISTS orders (
   id VARCHAR(64) PRIMARY KEY,
   tenant_slug VARCHAR(64) NOT NULL DEFAULT 'default',
   order_number VARCHAR(100),
+  customer_id VARCHAR(64),
   customer_name VARCHAR(150),
   customer_phone VARCHAR(50),
+  customer_email VARCHAR(150),
   customer_address TEXT,
+  delivery_type VARCHAR(30) DEFAULT 'delivery',
+  store_name VARCHAR(150),
   total_amount DECIMAL(15,2) NOT NULL DEFAULT 0.00,
   discount_amount DECIMAL(15,2) DEFAULT 0.00,
+  delivery_fee DECIMAL(15,2) DEFAULT 0.00,
   tax_amount DECIMAL(15,2) DEFAULT 0.00,
+  points_used INT DEFAULT 0,
+  points_earned INT DEFAULT 0,
   final_amount DECIMAL(15,2) NOT NULL DEFAULT 0.00,
   payment_method VARCHAR(50) DEFAULT 'CASH',
   payment_status VARCHAR(50) DEFAULT 'COMPLETED',
@@ -109,11 +116,16 @@ CREATE TABLE IF NOT EXISTS orders (
   cashier_name VARCHAR(100),
   store_id VARCHAR(64),
   items JSON,
+  order_payload LONGTEXT,
   notes TEXT,
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   INDEX idx_order_tenant (tenant_slug),
   INDEX idx_order_created (created_at),
-  INDEX idx_order_number (order_number)
+  INDEX idx_order_number (order_number),
+  INDEX idx_order_cust_id (customer_id),
+  INDEX idx_order_cust_phone (customer_phone),
+  INDEX idx_order_cust_email (customer_email)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- 6. TABEL PELANGGAN (CUSTOMERS)

@@ -209,6 +209,8 @@ export interface Order {
   customerId?: string;
   customerName?: string;
   customerPhone?: string;
+  customerEmail?: string;
+  tenantSlug?: string;
   deviceSessionId?: string;
   status: OrderStatus;
   paymentMethod: PaymentMethod;

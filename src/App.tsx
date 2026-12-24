@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { 
   Header 
 } from './components/Header';
@@ -31,7 +31,9 @@ import {
   OrderHistoryView 
 } from './components/OrderHistoryView';
 import { 
-  MemberCardModal 
+  MemberCardModal,
+  MemberModalTab,
+  MemberProfileUpdateResult,
 } from './components/MemberCardModal';
 import { 
   CustomerAuthModal 
@@ -136,6 +138,7 @@ import {
   fetchStaffUsersFromMySql,
   saveStaffUsersToMySql,
   fetchCustomersFromMySql,
+  fetchCustomerOrderHistoryFromMySql,
 } from './lib/mysqlClientApi';
 import {
   CUSTOMER_ACCOUNTS_STORAGE_KEY,
@@ -149,6 +152,7 @@ import {
   normalizeCustomerPhone,
   syncCustomerEverywhere,
   syncCustomerListToStorageAndMySql,
+  syncCustomerProfileWithResult,
 } from './utils/customerAccountSync';
 import { INITIAL_CUSTOMERS } from './data/mockSupplyAndLoyalty';
 import { db } from './lib/firebase';
@@ -504,6 +508,9 @@ export default function App() {
   const [isCartOpen, setIsCartOpen] = useState(false);
   const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
   const [isMemberModalOpen, setIsMemberModalOpen] = useState(false);
+  const [memberModalInitialTab, setMemberModalInitialTab] = useState<MemberModalTab>('card');
+  const [remoteCustomerOrders, setRemoteCustomerOrders] = useState<Order[]>([]);
+  const [isLoadingCustomerOrders, setIsLoadingCustomerOrders] = useState(false);
   const [isStoreSelectorOpen, setIsStoreSelectorOpen] = useState(false);
   const [isAdminPanelOpen, setIsAdminPanelOpen] = useState(false);
   const [isSplashScreenEditorOpen, setIsSplashScreenEditorOpen] = useState(false);
@@ -612,10 +619,41 @@ export default function App() {
     }
   };
 
+  const refreshCustomerOrders = useCallback(async (targetMember?: MemberProfile) => {
+    const activeMember = targetMember || member;
+    if (!activeMember?.isRegistered) {
+      setRemoteCustomerOrders([]);
+      return;
+    }
+    const cleanEmail = activeMember.email && !activeMember.email.endsWith('@pelanggan.lapakoke.com')
+      ? activeMember.email
+      : '';
+    if (!activeMember.id && !activeMember.phone && !cleanEmail) return;
+
+    setIsLoadingCustomerOrders(true);
+    try {
+      const res = await fetchCustomerOrderHistoryFromMySql({
+        customerId: activeMember.id,
+        phone: activeMember.phone,
+        email: cleanEmail,
+        tenantSlug: currentSlug,
+        allTenants: true,
+      });
+      if (res.success && Array.isArray(res.orders)) {
+        setRemoteCustomerOrders(res.orders);
+      }
+    } catch (err) {
+      console.warn('Gagal memuat riwayat belanja pelanggan:', err);
+    } finally {
+      setIsLoadingCustomerOrders(false);
+    }
+  }, [member?.id, member?.phone, member?.email, member?.isRegistered, currentSlug]);
+
   const handleSyncMemberProfile = async (
     updatedMember: MemberProfile,
-    options?: { updateActiveSession?: boolean }
-  ) => {
+    options?: { updateActiveSession?: boolean },
+    passwordChange?: { currentPassword?: string; newPassword?: string }
+  ): Promise<MemberProfileUpdateResult> => {
     const updateSession = options?.updateActiveSession ?? true;
     const normalized: MemberProfile = {
       ...updatedMember,
@@ -624,23 +662,43 @@ export default function App() {
       updatedAt: new Date().toISOString(),
     };
 
+    const result = await syncCustomerProfileWithResult(normalized, currentSlug, {
+      updateActiveSession: updateSession,
+      syncBackend: true,
+      passwordChange,
+    });
+
+    if (!result.success) {
+      return {
+        success: false,
+        message: result.message || 'Gagal menyimpan perubahan ke database MySQL.',
+        wrongPassword: result.wrongPassword,
+      };
+    }
+
+    const persistedMember = result.member;
     if (updateSession) {
-      setMember(normalized);
-      applyMemberToAddressState(normalized);
+      setMember(persistedMember);
+      applyMemberToAddressState(persistedMember);
     }
 
     setCustomers((prev) => {
-      const merged = mergeCustomerLists(prev, [normalized]);
+      const merged = mergeCustomerLists(prev, [persistedMember]);
       try {
         localStorage.setItem(getTenantStorageKey(TENANT_CUSTOMERS_STORAGE_PREFIX, currentSlug), JSON.stringify(merged));
       } catch {}
       return merged;
     });
 
-    await syncCustomerEverywhere(normalized, currentSlug, {
-      updateActiveSession: updateSession,
-      syncBackend: true,
-    });
+    if (updateSession) {
+      refreshCustomerOrders(persistedMember).catch(() => {});
+    }
+
+    return {
+      success: true,
+      member: persistedMember,
+      message: result.message,
+    };
   };
 
   const handleCustomerAuthSuccess = (authenticatedMember: MemberProfile) => {
@@ -665,6 +723,7 @@ export default function App() {
       updateActiveSession: true,
       syncBackend: true,
     }).catch(() => {});
+    refreshCustomerOrders(registeredMember).catch(() => {});
   };
 
   const handleCustomerLogout = () => {
@@ -672,6 +731,7 @@ export default function App() {
     const key = getTenantStorageKey(STORAGE_MEMBER_KEY, currentSlug);
     localStorage.removeItem(key);
     setMember(GUEST_MEMBER);
+    setRemoteCustomerOrders([]);
     const blank = createBlankGuestAddress();
     setCurrentAddress(blank);
     setAddresses([blank]);
@@ -703,11 +763,20 @@ export default function App() {
         localStorage.setItem(getTenantStorageKey(STORAGE_MEMBER_KEY, currentSlug), JSON.stringify(merged));
       } catch {}
       applyMemberToAddressState(merged);
+      refreshCustomerOrders(merged).catch(() => {});
     }).catch(() => {});
     return () => {
       active = false;
     };
   }, [member?.id, member?.isRegistered, currentSlug]);
+
+  // Sinkronkan riwayat belanja pelanggan lintas domain/subdomain saat membuka riwayat pesanan atau login
+  useEffect(() => {
+    if (!member?.isRegistered) return;
+    if (isViewingOrderHistory || isMemberModalOpen) {
+      refreshCustomerOrders().catch(() => {});
+    }
+  }, [isViewingOrderHistory, isMemberModalOpen, member?.id, member?.phone, member?.email, member?.isRegistered]);
 
   // Cek parameter ?admin=true atau hash #admin untuk membuka panel admin bagi staf / owner
   useEffect(() => {
@@ -2300,15 +2369,30 @@ export default function App() {
       }).catch(() => {});
     }
 
-    // Sync order beserta rincian barang terjual ke MySQL
+    // Sync order beserta rincian barang terjual & email pelanggan ke MySQL lintas domain/subdomain
+    const enrichedOrder: Order = {
+      ...newOrder,
+      tenantSlug: newOrder.tenantSlug || currentSlug || 'default',
+      customerEmail:
+        newOrder.customerEmail ||
+        (member?.isRegistered && member.email && !member.email.endsWith('@pelanggan.lapakoke.com')
+          ? member.email
+          : ''),
+    };
+    if (member?.isRegistered) {
+      setRemoteCustomerOrders((prev) => {
+        const exists = prev.some((o) => o.id === enrichedOrder.id || o.orderNumber === enrichedOrder.orderNumber);
+        return exists ? prev : [enrichedOrder, ...prev];
+      });
+    }
     import('./lib/mysqlClientApi').then(({ saveOrderToMySql }) => {
-      saveOrderToMySql(newOrder, currentSlug).catch((err) => {
+      saveOrderToMySql(enrichedOrder, currentSlug).catch((err) => {
         console.warn('Gagal sinkronisasi transaksi pesanan ke MySQL:', err);
       });
     }).catch(() => {});
 
     // Open live tracker immediately
-    setTrackedOrder(newOrder);
+    setTrackedOrder(enrichedOrder);
   };
 
   const handleAddOrder = (newOrder: Order) => {
@@ -2366,24 +2450,49 @@ export default function App() {
     );
   };
 
-  // Filter pesanan: Pengunjung HANYA melihat pesanannya sendiri di tombol Pesanan dan riwayat
+  // Filter pesanan: Gabungkan riwayat lokal & riwayat MySQL pelanggan lintas semua domain & subdomain
   const myOrders = useMemo(() => {
-    return orders.filter((order) => {
-      // 1. Apakah ID atau nomor pesanan ada di daftar pesanan milik pengunjung ini?
-      if (myOrderIds.includes(order.id) || myOrderIds.includes(order.orderNumber)) {
-        return true;
-      }
-      // 2. Apakah cocok dengan deviceSessionId atau visitorId perangkat ini?
-      if (order.deviceSessionId && order.deviceSessionId === visitorId) {
-        return true;
-      }
-      // 3. Jika pengguna member dan ada customerId spesifik milik visitor
-      if (order.customerId && order.customerId === visitorId) {
-        return true;
+    const memberPhoneNorm = member?.isRegistered ? normalizeCustomerPhone(member.phone) : '';
+    const memberEmailLower =
+      member?.isRegistered && member.email && !member.email.endsWith('@pelanggan.lapakoke.com')
+        ? member.email.trim().toLowerCase()
+        : '';
+
+    const combinedMap = new Map<string, Order>();
+
+    const matchesCurrentUser = (order: Order) => {
+      if (myOrderIds.includes(order.id) || myOrderIds.includes(order.orderNumber)) return true;
+      if (order.deviceSessionId && order.deviceSessionId === visitorId) return true;
+      if (order.customerId && order.customerId === visitorId) return true;
+      if (member?.isRegistered) {
+        if (order.customerId && member.id && order.customerId === member.id) return true;
+        const ordPhone = normalizeCustomerPhone(order.customerPhone || order.address?.phone);
+        if (memberPhoneNorm.length >= 8 && ordPhone && ordPhone === memberPhoneNorm) return true;
+        const ordEmail = String(order.customerEmail || '').trim().toLowerCase();
+        if (memberEmailLower && ordEmail && ordEmail === memberEmailLower) return true;
       }
       return false;
+    };
+
+    remoteCustomerOrders.forEach((order) => {
+      if (order && (order.id || order.orderNumber)) {
+        combinedMap.set(order.id || order.orderNumber, order);
+      }
     });
-  }, [orders, myOrderIds, visitorId]);
+
+    orders.forEach((order) => {
+      if (matchesCurrentUser(order)) {
+        const key = order.id || order.orderNumber;
+        if (!combinedMap.has(key)) {
+          combinedMap.set(key, order);
+        }
+      }
+    });
+
+    return Array.from(combinedMap.values()).sort(
+      (a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
+    );
+  }, [orders, remoteCustomerOrders, myOrderIds, visitorId, member?.id, member?.phone, member?.email, member?.isRegistered]);
 
   // Pesanan aktif milik pengunjung ini saja (untuk badge tombol Pesanan & banner aktif)
   const myActiveOrders = useMemo(() => {
@@ -2586,6 +2695,13 @@ export default function App() {
           <OrderHistoryView
             orders={myOrders}
             allOrders={orders}
+            member={member}
+            isLoadingRemote={isLoadingCustomerOrders}
+            onRefreshHistory={() => refreshCustomerOrders()}
+            onOpenProfileEdit={() => {
+              setMemberModalInitialTab('profile');
+              setIsMemberModalOpen(true);
+            }}
             onClaimOrder={(orderIdOrNumber) => {
               const query = orderIdOrNumber.trim().toUpperCase();
               const found = orders.find(
@@ -3236,13 +3352,28 @@ export default function App() {
       {/* 5. Member Card Modal */}
       <MemberCardModal
         isOpen={isMemberModalOpen}
-        onClose={() => setIsMemberModalOpen(false)}
+        onClose={() => {
+          setIsMemberModalOpen(false);
+          setMemberModalInitialTab('card');
+        }}
         member={member}
         vouchers={vouchers}
         onClaimVoucher={handleClaimVoucher}
         onOpenAuth={handleOpenCustomerAuth}
         onLogout={handleCustomerLogout}
-        onUpdateMember={(updated) => handleSyncMemberProfile(updated, { updateActiveSession: true })}
+        onUpdateMember={(updated, passwordChange) =>
+          handleSyncMemberProfile(updated, { updateActiveSession: true }, passwordChange)
+        }
+        initialTab={memberModalInitialTab}
+        orders={myOrders}
+        isLoadingOrders={isLoadingCustomerOrders}
+        onRefreshOrders={() => refreshCustomerOrders()}
+        onTrackOrder={(order) => setTrackedOrder(order)}
+        onReorder={handleReorder}
+        onOpenOrderHistory={() => {
+          setIsMemberModalOpen(false);
+          setIsViewingOrderHistory(true);
+        }}
       />
 
       {/* 5b. Customer Sign In & Sign Up Modal */}

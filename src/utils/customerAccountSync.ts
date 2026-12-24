@@ -203,11 +203,21 @@ export function mergeCustomerLists(
 /**
  * Simpan akun pelanggan secara menyeluruh ke localStorage, Firestore, dan MySQL
  */
-export async function syncCustomerEverywhere(
+export async function syncCustomerProfileWithResult(
   member: MemberProfile,
   tenantSlug: string = 'default',
-  options?: { updateActiveSession?: boolean; syncBackend?: boolean }
-): Promise<MemberProfile> {
+  options?: {
+    updateActiveSession?: boolean;
+    syncBackend?: boolean;
+    passwordChange?: { currentPassword?: string; newPassword?: string };
+  }
+): Promise<{
+  success: boolean;
+  member: MemberProfile;
+  source?: string;
+  message?: string;
+  wrongPassword?: boolean;
+}> {
   const updateSession = options?.updateActiveSession ?? true;
   const syncBackend = options?.syncBackend ?? true;
 
@@ -220,11 +230,46 @@ export async function syncCustomerEverywhere(
     updatedAt: member.updatedAt || new Date().toISOString(),
   };
 
+  let finalMember: MemberProfile = normalizedMember;
+  let mysqlResult: {
+    success: boolean;
+    customer?: MemberProfile;
+    source?: string;
+    message?: string;
+    wrongPassword?: boolean;
+  } = { success: true };
+
+  // Jika sedang mengganti password/PIN, verifikasi & simpan ke MySQL lebih dulu sebelum memperbarui sesi/cache lokal
+  if (syncBackend && options?.passwordChange?.newPassword) {
+    mysqlResult = await saveCustomerToMySql(normalizedMember, tenantSlug, options.passwordChange);
+    if (!mysqlResult.success) {
+      return {
+        success: false,
+        member,
+        source: mysqlResult.source,
+        message: mysqlResult.message || 'Gagal memperbarui Password / PIN di database.',
+        wrongPassword: mysqlResult.wrongPassword,
+      };
+    }
+    if (mysqlResult.customer) {
+      finalMember = {
+        ...normalizedMember,
+        ...mysqlResult.customer,
+        isRegistered: true,
+      };
+    }
+  }
+
+  // Strip password/pin sebelum disimpan ke cache sesi browser
+  const safeClientMember: MemberProfile = { ...finalMember };
+  delete safeClientMember.pin;
+  delete safeClientMember.password;
+
   // 1. Update localStorage lapakoke_customer_accounts
   try {
     const raw = localStorage.getItem(CUSTOMER_ACCOUNTS_STORAGE_KEY);
     const list: MemberProfile[] = raw ? JSON.parse(raw) : [];
-    const merged = mergeCustomerLists(Array.isArray(list) ? list : [], [normalizedMember]);
+    const merged = mergeCustomerLists(Array.isArray(list) ? list : [], [safeClientMember]);
     localStorage.setItem(CUSTOMER_ACCOUNTS_STORAGE_KEY, JSON.stringify(merged));
   } catch {}
 
@@ -233,42 +278,74 @@ export async function syncCustomerEverywhere(
     const tenantCustKey = getTenantStorageKey(TENANT_CUSTOMERS_STORAGE_PREFIX, tenantSlug);
     const raw = localStorage.getItem(tenantCustKey);
     const list: MemberProfile[] = raw ? JSON.parse(raw) : [];
-    const merged = mergeCustomerLists(Array.isArray(list) ? list : [], [normalizedMember]);
+    const merged = mergeCustomerLists(Array.isArray(list) ? list : [], [safeClientMember]);
     localStorage.setItem(tenantCustKey, JSON.stringify(merged));
   } catch {}
 
   // 3. Update active session storage
   if (updateSession) {
     try {
-      localStorage.setItem(CUSTOMER_SESSION_STORAGE_KEY, JSON.stringify(normalizedMember));
+      localStorage.setItem(CUSTOMER_SESSION_STORAGE_KEY, JSON.stringify(safeClientMember));
       const memberKey = getTenantStorageKey(TENANT_MEMBER_STORAGE_PREFIX, tenantSlug);
-      localStorage.setItem(memberKey, JSON.stringify(normalizedMember));
+      localStorage.setItem(memberKey, JSON.stringify(safeClientMember));
     } catch {}
   }
 
   if (syncBackend) {
-    // 4. Sync ke Firestore (tanpa memblokir UI jika offline)
+    // 4. Sync ke Firestore (tanpa menyimpan password plaintext di dokumen publik)
     try {
-      const firestorePayload: Record<string, any> = { ...normalizedMember };
+      const firestorePayload: Record<string, any> = { ...safeClientMember };
       Object.keys(firestorePayload).forEach((k) => {
         if (firestorePayload[k] === undefined) {
           delete firestorePayload[k];
         }
       });
-      await setDoc(doc(db, 'customer_accounts', normalizedMember.id), firestorePayload, { merge: true });
+      await setDoc(doc(db, 'customer_accounts', safeClientMember.id), firestorePayload, { merge: true });
     } catch (err) {
       console.warn('Firestore customer sync fallback:', err);
     }
 
-    // 5. Sync ke MySQL / server fallback
-    try {
-      await saveCustomerToMySql(normalizedMember, tenantSlug);
-    } catch (err) {
-      console.warn('MySQL customer sync fallback:', err);
+    // 5. Sync ke MySQL / server fallback (jika belum dijalankan oleh blok passwordChange di atas)
+    if (!options?.passwordChange?.newPassword) {
+      try {
+        mysqlResult = await saveCustomerToMySql(normalizedMember, tenantSlug);
+        if (mysqlResult.success && mysqlResult.customer) {
+          finalMember = {
+            ...safeClientMember,
+            ...mysqlResult.customer,
+            isRegistered: true,
+          };
+          if (updateSession) {
+            try {
+              localStorage.setItem(CUSTOMER_SESSION_STORAGE_KEY, JSON.stringify(finalMember));
+              const memberKey = getTenantStorageKey(TENANT_MEMBER_STORAGE_PREFIX, tenantSlug);
+              localStorage.setItem(memberKey, JSON.stringify(finalMember));
+            } catch {}
+          }
+        }
+      } catch (err) {
+        console.warn('MySQL customer sync fallback:', err);
+        mysqlResult = { success: false, message: 'Gagal terhubung ke database MySQL.' };
+      }
     }
   }
 
-  return normalizedMember;
+  return {
+    success: mysqlResult.success,
+    member: finalMember,
+    source: mysqlResult.source,
+    message: mysqlResult.message,
+    wrongPassword: mysqlResult.wrongPassword,
+  };
+}
+
+export async function syncCustomerEverywhere(
+  member: MemberProfile,
+  tenantSlug: string = 'default',
+  options?: { updateActiveSession?: boolean; syncBackend?: boolean }
+): Promise<MemberProfile> {
+  const res = await syncCustomerProfileWithResult(member, tenantSlug, options);
+  return res.member;
 }
 
 /**
