@@ -80,6 +80,8 @@ import {
   Download,
   Sliders,
   MessageSquare,
+  Menu,
+  PanelLeft,
 } from 'lucide-react';
 import { 
   Product, 
@@ -1012,6 +1014,10 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
   
   // KPI Stats Summary Visibility (Bisa diciutkan agar modul admin memiliki ruang pandang maksimal)
   const [showKpiSummary, setShowKpiSummary] = useState(false);
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
+  const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
+  const [adminMenuSearch, setAdminMenuSearch] = useState('');
+  const [isMenuSearchFocused, setIsMenuSearchFocused] = useState(false);
   const tabScrollRef = useRef<HTMLDivElement>(null);
 
   const scrollTabs = (direction: 'left' | 'right') => {
@@ -2283,71 +2289,69 @@ DJARUM 76 MANGGA | 16500 | 30 | rokok-tembakau | Djarum`);
   // ==========================================
   if (!currentUser) {
     return (
-      <div 
-        className="fixed inset-0 z-50 overflow-y-auto bg-stone-950/85 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4"
-      >
-        <div 
+      <div className="fixed inset-0 z-50 overflow-y-auto bg-[#DCE3EE]/90 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
+        <div
           onClick={(e) => e.stopPropagation()}
-          className="bg-white rounded-3xl max-w-md w-full overflow-hidden shadow-2xl border border-stone-200 animate-in fade-in zoom-in-95 duration-200"
+          className="bg-white rounded-3xl max-w-md w-full overflow-hidden shadow-[0_24px_80px_-20px_rgba(15,23,42,0.22)] border border-slate-200/80 animate-in fade-in zoom-in-95 duration-200"
         >
-          
-          {/* Header Login */}
-          <div className="p-6 bg-gradient-to-br from-stone-900 via-stone-800 to-blue-950 text-white relative">
+          {/* Minimalist White Login Header */}
+          <div className="px-7 pt-7 pb-4 bg-white relative border-b border-slate-100">
             <button
               type="button"
               onClick={handleClose}
               title="Tutup & Kembali ke Beranda Toko"
-              className="absolute right-4 top-4 w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center transition-colors cursor-pointer"
+              className="absolute right-5 top-5 w-8 h-8 rounded-xl bg-slate-50 hover:bg-slate-100 text-slate-500 hover:text-slate-800 flex items-center justify-center transition-colors cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
 
-            <div className="w-12 h-12 rounded-2xl bg-amber-400 text-stone-950 flex items-center justify-center font-black text-2xl shadow-lg mb-3">
-              {activeTenantIdentity.logoText || (isDefaultStore(currentSlug) ? 'TO' : currentSlug.slice(0, 2).toUpperCase())}
+            <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-[#C026D3] via-[#A21CAF] to-[#7C3AED] text-white flex items-center justify-center font-extrabold text-base shadow-sm mb-4">
+              {activeTenantIdentity.logoUrl ? (
+                <img
+                  src={activeTenantIdentity.logoUrl}
+                  alt={activeTenantIdentity.storeName}
+                  className="w-full h-full object-cover rounded-2xl"
+                />
+              ) : (
+                <span>{activeTenantIdentity.logoText || (isDefaultStore(currentSlug) ? 'LO' : currentSlug.slice(0, 2).toUpperCase())}</span>
+              )}
             </div>
 
-            <div className="flex items-center gap-2">
-              <h3 className="font-extrabold text-xl text-white">Login Admin & Kasir</h3>
-              <span className="bg-amber-400/20 text-amber-300 text-[10px] font-bold px-2 py-0.5 rounded-full border border-amber-400/30">
-                {activeTenantIdentity.storeName} POS
-              </span>
-            </div>
-            <p className="text-xs text-stone-300 mt-1">
-              Masukkan ID Pengguna & Password/PIN untuk mengakses manajemen katalog, pesanan, dan operasional {activeTenantIdentity.storeName}.
+            <h3 className="font-extrabold text-xl text-slate-900 tracking-tight">Login Admin & Kasir</h3>
+            <p className="text-xs text-slate-500 mt-1">
+              {activeTenantIdentity.storeName} · Masukkan username dan password untuk masuk ke dashboard.
             </p>
           </div>
 
-          {/* Form Login (Clean tanpa label akun bawaan) */}
-          <form onSubmit={handleLogin} className="p-6 space-y-4">
+          {/* Form Login */}
+          <form onSubmit={handleLogin} className="p-7 space-y-4">
             {loginError && (
-              <div className="p-3 bg-red-50 border border-red-200 rounded-2xl flex items-start gap-2 text-xs text-red-700">
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-600" />
+              <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl flex items-start gap-2 text-xs text-rose-700">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
                 <span>{loginError}</span>
               </div>
             )}
 
             <div>
-              <label className="block text-xs font-bold text-stone-700 mb-1.5 flex items-center gap-1.5">
-                <User className="w-3.5 h-3.5 text-stone-500" />
-                <span>ID Pengguna / Username:</span>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5 flex items-center gap-1.5">
+                <User className="w-3.5 h-3.5 text-slate-400" />
+                <span>Username</span>
               </label>
-              <div className="relative">
-                <input
-                  type="text"
-                  required
-                  autoFocus
-                  value={inputUsername}
-                  onChange={e => setInputUsername(e.target.value)}
-                  placeholder="Masukkan username (admin, spv, kasir, gudang)..."
-                  className="w-full px-3.5 py-2.5 bg-stone-50 border border-stone-300 focus:border-blue-600 rounded-xl text-sm font-semibold text-stone-900 focus:outline-hidden focus:ring-2 focus:ring-blue-100"
-                />
-              </div>
+              <input
+                type="text"
+                required
+                autoFocus
+                value={inputUsername}
+                onChange={e => setInputUsername(e.target.value)}
+                placeholder="admin, spv, kasir, gudang..."
+                className="w-full px-3.5 py-2.5 bg-slate-50 focus:bg-white border border-slate-200 focus:border-[#C026D3] rounded-xl text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-fuchsia-100 transition-all"
+              />
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-stone-700 mb-1.5 flex items-center gap-1.5">
-                <KeyRound className="w-3.5 h-3.5 text-stone-500" />
-                <span>Password / PIN Kasir:</span>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5 flex items-center gap-1.5">
+                <KeyRound className="w-3.5 h-3.5 text-slate-400" />
+                <span>Password / PIN</span>
               </label>
               <div className="relative">
                 <input
@@ -2355,13 +2359,13 @@ DJARUM 76 MANGGA | 16500 | 30 | rokok-tembakau | Djarum`);
                   required
                   value={inputPin}
                   onChange={e => setInputPin(e.target.value)}
-                  placeholder="Masukkan password atau PIN..."
-                  className="w-full pl-3.5 pr-10 py-2.5 bg-stone-50 border border-stone-300 focus:border-blue-600 rounded-xl text-sm font-semibold text-stone-900 focus:outline-hidden focus:ring-2 focus:ring-blue-100"
+                  placeholder="Masukkan password atau PIN"
+                  className="w-full pl-3.5 pr-10 py-2.5 bg-slate-50 focus:bg-white border border-slate-200 focus:border-[#C026D3] rounded-xl text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-fuchsia-100 transition-all"
                 />
                 <button
                   type="button"
                   onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-700 p-1"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 p-1 cursor-pointer"
                 >
                   {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
@@ -2371,29 +2375,27 @@ DJARUM 76 MANGGA | 16500 | 30 | rokok-tembakau | Djarum`);
             <button
               type="submit"
               disabled={isLoggingIn}
-              className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800 disabled:opacity-60 text-white font-extrabold text-sm flex items-center justify-center gap-2 shadow-md transition-transform active:scale-98 cursor-pointer mt-2"
+              className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-[#C026D3] to-[#A21CAF] hover:from-[#A21CAF] hover:to-[#86198F] disabled:opacity-60 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-sm shadow-fuchsia-900/15 transition-all cursor-pointer mt-2"
             >
               {isLoggingIn ? (
-                <Loader2 className="w-4 h-4 text-amber-300 animate-spin" />
+                <Loader2 className="w-4 h-4 animate-spin" />
               ) : (
-                <Lock className="w-4 h-4 text-amber-300" />
+                <Lock className="w-4 h-4" />
               )}
-              <span>{isLoggingIn ? 'Memverifikasi ke MySQL...' : 'Masuk ke Panel Admin'}</span>
+              <span>{isLoggingIn ? 'Memverifikasi...' : 'Masuk ke Dashboard'}</span>
             </button>
 
-            {/* Tombol Tutup & Kembali ke Toko Belanja */}
-            <div className="pt-2 border-t border-stone-100">
+            <div className="pt-2 border-t border-slate-100">
               <button
                 type="button"
                 onClick={handleClose}
-                className="w-full py-2.5 px-4 rounded-xl border border-stone-200 hover:bg-stone-100 text-stone-700 text-xs font-bold transition-all flex items-center justify-center gap-2 cursor-pointer shadow-2xs active:scale-98"
+                className="w-full py-2.5 px-4 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-600 text-xs font-semibold transition-colors flex items-center justify-center gap-2 cursor-pointer"
               >
-                <StoreIcon className="w-4 h-4 text-stone-500" />
-                <span>Tutup & Kembali ke Beranda Toko</span>
+                <StoreIcon className="w-4 h-4 text-slate-400" />
+                <span>Kembali ke Beranda Toko</span>
               </button>
             </div>
           </form>
-
         </div>
       </div>
     );
@@ -2515,461 +2517,548 @@ DJARUM 76 MANGGA | 16500 | 30 | rokok-tembakau | Djarum`);
     </div>
   );
 
-  // AUTHENTICATED ADMIN PANEL DASHBOARD
+  // AUTHENTICATED ADMIN PANEL DASHBOARD (Clean Light SaaS Dashboard Style)
   // ==========================================
+  const allAdminNavItems: Array<{
+    id: string;
+    group: Exclude<ModuleGroupKey, 'all'>;
+    moduleKey: SystemModuleKey;
+    label: string;
+    shortLabel?: string;
+    icon: React.ReactNode;
+    count?: number;
+    starred?: boolean;
+    onClickAction?: () => void;
+  }> = [
+    // 1. KASIR & PENJUALAN
+    { id: 'pos_cashier', group: 'pos', moduleKey: 'orders', label: 'Penjualan Kasir (POS)', shortLabel: 'Kasir (POS)', icon: <ScanBarcode className="w-[18px] h-[18px]" /> },
+    { id: 'orders', group: 'pos', moduleKey: 'orders', label: 'Pesanan Kasir', shortLabel: 'Pesanan', icon: <Receipt className="w-[18px] h-[18px]" />, count: (orders || []).length },
+    { id: 'returns', group: 'pos', moduleKey: 'returns', label: 'Retur Jual & Beli', shortLabel: 'Retur', icon: <Undo2 className="w-[18px] h-[18px]" /> },
+    { id: 'reports', group: 'pos', moduleKey: 'reports', label: 'Laporan & Keuangan', shortLabel: 'Laporan', icon: <BarChart3 className="w-[18px] h-[18px]" /> },
+
+    // 2. MASTER DATA
+    { id: 'products', group: 'master', moduleKey: 'products', label: 'Katalog & Stok', shortLabel: 'Produk & Stok', icon: <Package className="w-[18px] h-[18px]" />, count: (products || []).length },
+    { id: 'categories_brands', group: 'master', moduleKey: 'products', label: 'Kategori & Merk', icon: <Tag className="w-[18px] h-[18px]" />, count: (activeCategories || []).length + (activeBrands || []).length },
+    { id: 'customers', group: 'master', moduleKey: 'customers', label: 'Master Pelanggan & Member', shortLabel: 'Pelanggan', icon: <Users className="w-[18px] h-[18px]" />, count: (activeCustomers || []).length },
+    { id: 'suppliers', group: 'master', moduleKey: 'suppliers', label: 'Suplier Barang', shortLabel: 'Suplier', icon: <Truck className="w-[18px] h-[18px]" />, count: (activeSuppliers || []).length },
+    { id: 'bulk_import', group: 'master', moduleKey: 'bulk_import', label: 'Import Cepat Excel', shortLabel: 'Import Excel', icon: <FileSpreadsheet className="w-[18px] h-[18px]" />, starred: true },
+
+    // 3. INVENTORI & STOK
+    { id: 'stock_card', group: 'inventory', moduleKey: 'stock_card', label: 'Kartu Stok & Mutasi', shortLabel: 'Kartu Stok', icon: <Layers className="w-[18px] h-[18px]" /> },
+    { id: 'stock_opname', group: 'inventory', moduleKey: 'stock_opname', label: 'Opname Stok Fisik', shortLabel: 'Stock Opname', icon: <ClipboardCheck className="w-[18px] h-[18px]" /> },
+    { id: 'stock_mutations', group: 'inventory', moduleKey: 'stock_mutations', label: 'Mutasi Antar Cabang', shortLabel: 'Mutasi Cabang', icon: <ArrowLeftRight className="w-[18px] h-[18px]" /> },
+    { id: 'purchase_orders', group: 'inventory', moduleKey: 'purchases', label: 'Pemesanan Pembelian (PO)', shortLabel: 'PO Pembelian', icon: <ClipboardList className="w-[18px] h-[18px]" />, count: (activePurchases || []).filter(p => p.type === 'po_order' || (!p.stockUpdated && p.status !== 'received')).length },
+    { id: 'purchases', group: 'inventory', moduleKey: 'purchases', label: 'Pembelian & Stok Masuk', shortLabel: 'Stok Masuk', icon: <ShoppingBag className="w-[18px] h-[18px]" />, count: (activePurchases || []).filter(p => p.type === 'purchase_invoice' || p.stockUpdated || p.status === 'received').length },
+
+    // 4. PROMO & PELANGGAN
+    { id: 'promos', group: 'marketing', moduleKey: 'promos', label: 'Promo & Banner Toko', shortLabel: 'Promo & Banner', icon: <Megaphone className="w-[18px] h-[18px]" />, count: (activeStorePromos || []).length },
+    { id: 'vouchers', group: 'marketing', moduleKey: 'vouchers', label: 'Voucher & Diskon', shortLabel: 'Voucher', icon: <Ticket className="w-[18px] h-[18px]" />, count: (vouchers || []).length },
+    { id: 'points_rewards', group: 'marketing', moduleKey: 'points_rewards', label: 'Poin Belanja & Loyalitas', shortLabel: 'Poin Loyalitas', icon: <Coins className="w-[18px] h-[18px]" /> },
+    ...(onOpenPromoEditor ? [{
+      id: 'customer_promo_editor',
+      group: 'marketing' as const,
+      moduleKey: 'promos' as SystemModuleKey,
+      label: 'Iklan Member (Sign In/Up)',
+      shortLabel: 'Iklan Member',
+      icon: <Gift className="w-[18px] h-[18px]" />,
+      onClickAction: onOpenPromoEditor,
+    }] : []),
+    { id: 'push_notifications', group: 'marketing', moduleKey: 'push_notifications', label: 'Push Notifikasi Promo', shortLabel: 'Push Notifikasi', icon: <BellRing className="w-[18px] h-[18px]" /> },
+
+    // 5. CABANG & PENGATURAN TOKO
+    { id: 'stores', group: 'settings', moduleKey: 'stores', label: 'Cabang Toko', icon: <StoreIcon className="w-[18px] h-[18px]" />, count: (stores || []).length },
+    { id: 'subdomains', group: 'settings', moduleKey: 'stores', label: 'Subdomain Terdaftar', shortLabel: 'Subdomain', icon: <Globe className="w-[18px] h-[18px]" /> },
+    ...(hasSubdomainAuthority ? [{
+      id: 'subdomain_modules',
+      group: 'settings' as const,
+      moduleKey: 'stores' as SystemModuleKey,
+      label: 'Kontrol Modul Subdomain',
+      shortLabel: 'Modul Subdomain',
+      icon: <Sliders className="w-[18px] h-[18px]" />,
+    }] : []),
+    { id: 'store_doku_settings', group: 'settings', moduleKey: 'brand_info', label: 'Identitas Toko & DOKU', shortLabel: 'Toko & DOKU', icon: <CreditCard className="w-[18px] h-[18px]" /> },
+    { id: 'receipts', group: 'settings', moduleKey: 'receipts', label: 'Struk Info Toko', shortLabel: 'Struk Kasir', icon: <Receipt className="w-[18px] h-[18px]" />, count: (activeReceiptConfigs || []).length },
+    { id: 'couriers', group: 'settings', moduleKey: 'couriers', label: 'Kurir & Armada', icon: <Bike className="w-[18px] h-[18px]" />, count: (activeCouriers || []).length },
+    { id: 'expeditions', group: 'settings', moduleKey: 'couriers', label: 'Ekspedisi & Tarif Ongkir', shortLabel: 'Ekspedisi', icon: <Truck className="w-[18px] h-[18px]" />, count: (activeExpeditionServices || []).length },
+    { id: 'brand_info', group: 'settings', moduleKey: 'brand_info', label: 'Header, Footer & Identitas', shortLabel: 'Header & Footer', icon: <Palette className="w-[18px] h-[18px]" />, starred: true },
+    { id: 'splash_screen', group: 'settings', moduleKey: 'brand_info', label: 'Splash Screen Editor', shortLabel: 'Splash Screen', icon: <Sparkles className="w-[18px] h-[18px]" /> },
+    { id: 'live_stream', group: 'settings', moduleKey: 'promos', label: 'Live Streaming Toko', shortLabel: 'Live Streaming', icon: <Radio className="w-[18px] h-[18px]" />, starred: true },
+
+    // 6. USER, KEAMANAN & SERVER
+    { id: 'users', group: 'system', moduleKey: 'users', label: 'Manajemen User', shortLabel: 'Pengguna', icon: <Users className="w-[18px] h-[18px]" />, count: (staffUsers || []).length },
+    { id: 'permissions', group: 'system', moduleKey: 'users', label: 'Hak Akses Modul', shortLabel: 'Hak Akses', icon: <Shield className="w-[18px] h-[18px]" /> },
+    { id: 'mysql_db', group: 'system', moduleKey: 'stores', label: 'Database MySQL & phpMyAdmin', shortLabel: 'MySQL VPS', icon: <Database className="w-[18px] h-[18px]" />, starred: true },
+    { id: 'vps_deploy', group: 'system', moduleKey: 'stores', label: 'Deploy & Server VPS', shortLabel: 'Deploy VPS', icon: <Rocket className="w-[18px] h-[18px]" />, starred: true },
+    { id: 'seo_google', group: 'system', moduleKey: 'stores', label: 'SEO & Google Search', shortLabel: 'SEO Google', icon: <Search className="w-[18px] h-[18px]" /> },
+  ];
+
+  const primarySidebarIds = [
+    'pos_cashier',
+    'orders',
+    'products',
+    'customers',
+    'suppliers',
+    'purchases',
+    'stock_card',
+    'promos',
+    'reports',
+    'stores',
+    'users',
+  ];
+
+  const sidebarPrimaryItems = primarySidebarIds
+    .map(id => allAdminNavItems.find(i => i.id === id))
+    .filter((i): i is NonNullable<typeof i> => Boolean(i));
+
+  const sidebarStarredItems = allAdminNavItems.filter(i => i.starred);
+
+  const moduleGroups: Array<{ id: ModuleGroupKey; label: string; defaultTab: AdminTab }> = [
+    { id: 'all', label: 'Semua Modul', defaultTab: activeTab },
+    { id: 'pos', label: 'Kasir & Penjualan', defaultTab: 'pos_cashier' },
+    { id: 'master', label: 'Master Data', defaultTab: 'products' },
+    { id: 'inventory', label: 'Inventori & Stok', defaultTab: 'stock_card' },
+    { id: 'marketing', label: 'Promo & Member', defaultTab: 'promos' },
+    { id: 'settings', label: 'Toko & Pengaturan', defaultTab: 'stores' },
+    { id: 'system', label: 'User & Server', defaultTab: 'users' },
+  ];
+
+  const activeNavItem = allAdminNavItems.find(i => i.id === activeTab);
+  const activeGroupKey: ModuleGroupKey = selectedGroup === 'all' ? (activeNavItem?.group || 'master') : selectedGroup;
+  const subTabsForActiveGroup = allAdminNavItems.filter(i =>
+    selectedGroup === 'all' ? i.group === (activeNavItem?.group || 'master') : i.group === selectedGroup
+  );
+
+  const filteredMenuSearch = adminMenuSearch.trim()
+    ? allAdminNavItems.filter(i =>
+        i.label.toLowerCase().includes(adminMenuSearch.toLowerCase()) ||
+        (i.shortLabel || '').toLowerCase().includes(adminMenuSearch.toLowerCase())
+      ).slice(0, 8)
+    : [];
+
+  const handleSelectNavItem = (item: typeof allAdminNavItems[number]) => {
+    if (item.onClickAction) {
+      item.onClickAction();
+      setIsMobileSidebarOpen(false);
+      return;
+    }
+    setActiveTab(item.id as any);
+    setSelectedGroup(item.group);
+    setIsAddingProduct(false);
+    setIsAddingStore(false);
+    setIsAddingUser(false);
+    setIsAddingVoucher(false);
+    setIsMobileSidebarOpen(false);
+    setAdminMenuSearch('');
+    setIsMenuSearchFocused(false);
+  };
+
+  const accessibleCount = Object.values(currentUserPermissions).filter(p => p?.canView).length;
+  const userInitial = (currentUser?.name || 'A').slice(0, 1).toUpperCase();
+
   return (
-    <div 
-      className="fixed inset-0 z-50 overflow-hidden bg-stone-950/80 backdrop-blur-xs flex items-center justify-center p-1 sm:p-3"
-    >
-      <div 
-        className="bg-white rounded-3xl w-full max-w-[1550px] h-[97vh] max-h-[97vh] flex flex-col overflow-hidden shadow-2xl border border-stone-200 animate-in fade-in zoom-in-95 duration-200 cursor-default"
-      >
-        
-        {/* Top Header - Selalu Menempel di Atas (Shrink-0) */}
-        <div className="shrink-0 p-3 sm:p-4 sm:px-6 border-b border-stone-100 bg-gradient-to-r from-stone-900 via-stone-800 to-blue-950 text-white flex items-center justify-between gap-3 z-30 no-print">
-          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
-            <div 
-              className="w-9 h-9 sm:w-10 sm:h-10 rounded-2xl flex items-center justify-center font-black shadow-md shrink-0 text-sm sm:text-base text-white overflow-hidden"
-              style={{ backgroundColor: activeTenantIdentity.primaryColor || '#2563eb' }}
-            >
-              {activeTenantIdentity.logoUrl ? (
-                <img 
-                  src={activeTenantIdentity.logoUrl} 
-                  alt={activeTenantIdentity.storeName} 
-                  className="w-full h-full object-cover" 
-                />
-              ) : (
-                <span>{activeTenantIdentity.logoText || (isDefaultStore(currentSlug) ? 'TO' : currentSlug.slice(0, 2).toUpperCase())}</span>
+    <div className="fixed inset-0 z-50 overflow-hidden bg-[#DCE3EE]/90 backdrop-blur-sm flex items-center justify-center p-0 sm:p-3 lg:p-4">
+      <div className="bg-white sm:rounded-[26px] w-full max-w-[1600px] h-screen sm:h-[95vh] max-h-[95vh] flex overflow-hidden shadow-[0_24px_80px_-20px_rgba(15,23,42,0.22)] border border-slate-200/80 cursor-default relative">
+
+        {/* Mobile Sidebar Backdrop */}
+        {isMobileSidebarOpen && (
+          <div
+            className="fixed inset-0 bg-slate-900/30 backdrop-blur-[1px] z-40 lg:hidden"
+            onClick={() => setIsMobileSidebarOpen(false)}
+          />
+        )}
+
+        {/* LEFT VERTICAL SIDEBAR */}
+        <aside
+          className={`${
+            isMobileSidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
+          } fixed lg:static inset-y-0 left-0 z-50 lg:z-20 bg-white border-r border-slate-200/75 flex flex-col shrink-0 transition-all duration-200 no-print ${
+            isSidebarCollapsed ? 'w-[248px] lg:w-[74px]' : 'w-[248px]'
+          }`}
+        >
+          {/* Sidebar Brand Header */}
+          <div className={`h-16 shrink-0 flex items-center ${isSidebarCollapsed ? 'lg:justify-center px-4 lg:px-2' : 'px-5 justify-between'} gap-2`}>
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#C026D3] via-[#A21CAF] to-[#7C3AED] flex items-center justify-center font-extrabold text-sm text-white shadow-sm shrink-0 overflow-hidden">
+                {activeTenantIdentity.logoUrl ? (
+                  <img
+                    src={activeTenantIdentity.logoUrl}
+                    alt={activeTenantIdentity.storeName}
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <span>{activeTenantIdentity.logoText || (isDefaultStore(currentSlug) ? 'LO' : currentSlug.slice(0, 2).toUpperCase())}</span>
+                )}
+              </div>
+              {!isSidebarCollapsed && (
+                <div className="min-w-0 leading-tight">
+                  <div className="text-[15px] font-extrabold text-[#A21CAF] tracking-tight truncate">
+                    {activeTenantIdentity.storeName}
+                  </div>
+                  <div className="text-[10px] font-medium text-slate-400 truncate">
+                    Admin Panel
+                  </div>
+                </div>
               )}
             </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
-                <h3 className="font-extrabold text-sm sm:text-lg text-white tracking-tight truncate">
-                  Panel Admin & Kasir {activeTenantIdentity.storeName}
-                </h3>
-                <div className="flex items-center gap-1.5 flex-wrap">
-                  <span className="bg-emerald-500/20 text-emerald-300 text-[10px] font-bold px-2 py-0.5 rounded-full border border-emerald-500/30 flex items-center gap-1">
-                    <UserCheck className="w-3 h-3" />
-                    <span className="truncate max-w-[100px]">{currentUser.name}</span>
-                  </span>
-                  <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full uppercase border ${
-                    currentUser?.role === 'admin' ? 'bg-amber-400/20 text-amber-300 border-amber-400/30' :
-                    currentUser?.role === 'supervisor' ? 'bg-blue-400/20 text-blue-300 border-blue-400/30' :
-                    currentUser?.role === 'kasir' ? 'bg-emerald-400/20 text-emerald-300 border-emerald-400/30' :
-                    'bg-orange-400/20 text-orange-300 border-orange-400/30'
-                  }`}>
-                    {getRoleDisplayName(currentUser?.role || 'kasir')}
-                  </span>
-                  <span className="hidden md:inline-block text-[10px] text-stone-300 bg-white/10 px-2 py-0.5 rounded-full">
-                    Akses: {Object.values(currentUserPermissions).filter(p => p?.canView).length}/{SYSTEM_MODULES.length} Modul
-                  </span>
-                </div>
-              </div>
-              <p className="text-[11px] text-stone-300 hidden sm:block truncate">
-                Kelola master produk, stok barang, transaksi masuk, cabang toko, & database
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            <OfflineSyncBadge />
-
-            {/* Tombol Toggle Ringkasan KPI Bisnis */}
-            <button
-              type="button"
-              onClick={() => setShowKpiSummary(prev => !prev)}
-              className={`hidden md:flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-all cursor-pointer ${
-                showKpiSummary 
-                  ? 'bg-amber-400 text-stone-950 border-amber-300 font-bold shadow-xs' 
-                  : 'bg-white/10 hover:bg-white/20 text-white border-white/10'
-              }`}
-              title={showKpiSummary ? 'Sembunyikan Panel Ringkasan KPI' : 'Tampilkan Panel Ringkasan KPI'}
-            >
-              <BarChart3 className="w-3.5 h-3.5" />
-              <span>{showKpiSummary ? 'Tutup KPI' : 'Ringkasan KPI'}</span>
-              {showKpiSummary ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-            </button>
-
-            {/* Quick MySQL & phpMyAdmin Button */}
-            <button
-              type="button"
-              onClick={() => setActiveTab('mysql_db')}
-              className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-bold border cursor-pointer transition-all ${
-                activeTab === 'mysql_db'
-                  ? 'bg-amber-400 text-slate-950 font-black border-amber-300 shadow-sm'
-                  : 'bg-emerald-700/60 hover:bg-emerald-600/75 text-white border-emerald-400/50 shadow-xs'
-              }`}
-              title="Database MySQL / MariaDB & phpMyAdmin di VPS"
-            >
-              <Database className="w-3.5 h-3.5 text-amber-300 fill-amber-300/30" />
-              <span>MySQL VPS</span>
-            </button>
-
-            {/* Quick Deploy VPS Button */}
-            <button
-              type="button"
-              onClick={() => setActiveTab('vps_deploy')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border cursor-pointer transition-all ${
-                activeTab === 'vps_deploy'
-                  ? 'bg-emerald-500 text-slate-950 font-black border-emerald-400 shadow-xs'
-                  : 'bg-indigo-600/40 hover:bg-indigo-600/60 text-indigo-100 border-indigo-400/40'
-              }`}
-              title="Pusat Otomatisasi Deploy & Update Server VPS"
-            >
-              <Rocket className="w-3.5 h-3.5 text-amber-300" />
-              <span>Deploy VPS</span>
-            </button>
-
-            {/* Tombol Chat Pelanggan Toko */}
-            {onOpenChat && (
-              <button
-                type="button"
-                onClick={onOpenChat}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border border-amber-300 bg-amber-400 hover:bg-amber-300 text-stone-950 cursor-pointer transition-all shadow-xs"
-                title="Buka Chat Real-time Pelanggan Toko"
-              >
-                <MessageSquare className="w-3.5 h-3.5 text-stone-950" />
-                <span className="hidden sm:inline">Chat Pelanggan</span>
-                <span className="sm:hidden">Chat</span>
-              </button>
-            )}
 
             <button
               type="button"
-              onClick={() => setConfirmExitAction('logout')}
-              className="flex items-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-xl bg-red-500/20 hover:bg-red-500/30 text-red-200 border border-red-500/30 text-xs font-bold transition-all cursor-pointer"
-              title="Keluar Sesi & Kembali ke Toko"
+              onClick={() => setIsMobileSidebarOpen(false)}
+              className="lg:hidden p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+              aria-label="Tutup menu"
             >
-              <LogOut className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Logout</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setConfirmExitAction('close')}
-              title="Tutup Panel Admin & Kembali ke Toko"
-              className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white/10 hover:bg-white/25 text-white flex items-center justify-center transition-colors cursor-pointer"
-            >
-              <X className="w-4 h-4 sm:w-5 sm:h-5" />
+              <X className="w-4 h-4" />
             </button>
           </div>
-        </div>
 
-        {/* Tab Navigation (Permission-Aware & Grouped by Category) - Ditempatkan tepat di bawah Header, Selalu Terlihat & Tidak Pernah Tertutup Modul */}
-        <div className="shrink-0 sticky top-0 z-30 bg-white border-b border-stone-200 shadow-2xs no-print">
-          {/* BARIS 1: KELOMPOK INDUK / KATEGORI MODUL */}
-          <div className="flex items-center gap-1.5 px-2.5 sm:px-4 py-2 border-b border-stone-100 bg-stone-50/80 overflow-x-auto scrollbar-none">
-            <span className="text-[10px] font-extrabold text-stone-400 uppercase tracking-wider shrink-0 mr-1 flex items-center gap-1">
-              <Layers className="w-3 h-3 text-stone-400" />
-              <span>Kelompok:</span>
-            </span>
-
-            {[
-              { id: 'all' as const, label: 'Semua Modul', count: hasSubdomainAuthority ? 27 : 26, badgeColor: 'bg-stone-200 text-stone-700' },
-              { id: 'master' as const, label: '📦 Master Data', count: 5, badgeColor: 'bg-blue-100 text-blue-700' },
-              { id: 'pos' as const, label: '🛒 Kasir & Penjualan', count: 4, badgeColor: 'bg-emerald-100 text-emerald-700' },
-              { id: 'inventory' as const, label: '📋 Inventori & Stok', count: 5, badgeColor: 'bg-amber-100 text-amber-700' },
-              { id: 'marketing' as const, label: '🎁 Promo & Pelanggan', count: 4, badgeColor: 'bg-pink-100 text-pink-700' },
-              { id: 'settings' as const, label: '⚙️ Cabang & Pengaturan', count: hasSubdomainAuthority ? 7 : 6, badgeColor: 'bg-purple-100 text-purple-700' },
-              { id: 'system' as const, label: '🛡️ User & Keamanan', count: 5, badgeColor: 'bg-indigo-100 text-indigo-700' },
-            ].map((grp) => {
-              const isGrpActive = selectedGroup === grp.id;
-              return (
-                <button
-                  key={grp.id}
-                  type="button"
-                  onClick={() => {
-                    setSelectedGroup(grp.id);
-                    if (grp.id === 'pos') setActiveTab('pos_cashier');
-                    else if (grp.id === 'master') setActiveTab('products');
-                    else if (grp.id === 'inventory') setActiveTab('stock_card');
-                    else if (grp.id === 'marketing') setActiveTab('promos');
-                    else if (grp.id === 'settings') setActiveTab('stores');
-                    else if (grp.id === 'system') setActiveTab('users');
-                  }}
-                  className={`shrink-0 px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
-                    isGrpActive
-                      ? 'bg-stone-900 text-white shadow-xs scale-102 ring-1 ring-stone-900'
-                      : 'bg-white hover:bg-stone-100 text-stone-700 border border-stone-200/80 hover:border-stone-300'
-                  }`}
-                >
-                  <span>{grp.label}</span>
-                  <span
-                    className={`text-[10px] font-black px-1.5 py-0.2 rounded-full ${
-                      isGrpActive ? 'bg-white/20 text-white' : grp.badgeColor
+          {/* Sidebar Scrollable Navigation */}
+          <div className="flex-1 overflow-y-auto px-3 pb-4 space-y-5 scrollbar-none">
+            {/* Main Menu */}
+            <nav className="space-y-0.5 pt-1">
+              {sidebarPrimaryItems.map((item) => {
+                const perm = currentUserPermissions[item.moduleKey] || { canView: false, canEdit: false };
+                const isActive = activeTab === item.id || (selectedGroup === item.group && item.id === subTabsForActiveGroup[0]?.id && activeNavItem?.group === item.group && !sidebarPrimaryItems.some(p => p.id === activeTab));
+                const isSubDisabled = isModuleDisabledBySubdomain(item.id);
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => handleSelectNavItem(item)}
+                    title={isSidebarCollapsed ? item.label : undefined}
+                    className={`w-full flex items-center ${isSidebarCollapsed ? 'lg:justify-center px-2.5' : 'px-3 justify-between'} py-2 rounded-xl text-[13px] transition-colors cursor-pointer ${
+                      isActive
+                        ? 'bg-[#EEF2F6] text-slate-900 font-semibold'
+                        : isSubDisabled || !perm.canView
+                        ? 'text-slate-400 hover:bg-slate-50 hover:text-slate-600'
+                        : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900 font-medium'
                     }`}
                   >
-                    {grp.count}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+                    <span className="flex items-center gap-3 min-w-0">
+                      <span className={`shrink-0 ${isActive ? 'text-slate-900' : 'text-slate-500'}`}>
+                        {item.icon}
+                      </span>
+                      {!isSidebarCollapsed && (
+                        <span className="truncate">{item.shortLabel || item.label}</span>
+                      )}
+                    </span>
+                    {!isSidebarCollapsed && (
+                      isSubDisabled ? (
+                        <span className="text-[10px] text-rose-500 font-medium shrink-0">Off</span>
+                      ) : !perm.canView ? (
+                        <Lock className="w-3 h-3 text-slate-300 shrink-0" />
+                      ) : item.count !== undefined && item.count > 0 ? (
+                        <span className="text-[11px] text-slate-400 font-medium tabular-nums shrink-0">
+                          {item.count}
+                        </span>
+                      ) : null
+                    )}
+                  </button>
+                );
+              })}
+            </nav>
 
-          {/* BARIS 2: TAB MODUL AKTIF SESUAI KELOMPOK TERPILIH */}
-          <div className="flex items-center justify-between px-1.5 sm:px-3">
-            {/* Tombol Geser Kiri Tab Menu */}
-            <button
-              type="button"
-              onClick={() => scrollTabs('left')}
-              className="hidden sm:flex items-center justify-center w-7 h-7 rounded-lg text-stone-500 hover:text-stone-900 hover:bg-stone-100 shrink-0 cursor-pointer transition-colors"
-              title="Geser Tab ke Kiri"
-            >
-              <ChevronLeft className="w-4 h-4" />
-            </button>
-
-            {/* Baris Tab Modul Admin - Scroll Horizontal Mulus */}
-            <div 
-              ref={tabScrollRef}
-              className="flex items-center gap-1 overflow-x-auto scrollbar-none py-2 px-1 scroll-smooth w-full"
-            >
-              {[
-                // 1. KASIR & PENJUALAN
-                { id: 'pos_cashier', group: 'pos', moduleKey: 'orders' as SystemModuleKey, label: 'Penjualan Kasir (POS)', icon: <ScanBarcode className="w-4 h-4 text-emerald-600" /> },
-                { id: 'orders', group: 'pos', moduleKey: 'orders' as SystemModuleKey, label: 'Pesanan Kasir', icon: <Receipt className="w-4 h-4 text-stone-700" />, count: (orders || []).length },
-                { id: 'returns', group: 'pos', moduleKey: 'returns' as SystemModuleKey, label: 'Retur Jual & Beli', icon: <Undo2 className="w-4 h-4 text-rose-600" /> },
-                { id: 'reports', group: 'pos', moduleKey: 'reports' as SystemModuleKey, label: 'Laporan & Keuangan', icon: <BarChart3 className="w-4 h-4 text-emerald-600" /> },
-
-                // 2. MASTER DATA
-                { id: 'products', group: 'master', moduleKey: 'products' as SystemModuleKey, label: 'Katalog & Stok', icon: <Package className="w-4 h-4 text-blue-600" />, count: (products || []).length },
-                { id: 'categories_brands', group: 'master', moduleKey: 'products' as SystemModuleKey, label: 'Kategori & Merk', icon: <Tag className="w-4 h-4 text-pink-600" />, count: ((activeCategories || []).length + (activeBrands || []).length) },
-                { id: 'customers', group: 'master', moduleKey: 'customers' as SystemModuleKey, label: 'Master Pelanggan & Member', icon: <Users className="w-4 h-4 text-sky-600" />, count: (activeCustomers || []).length },
-                { id: 'suppliers', group: 'master', moduleKey: 'suppliers' as SystemModuleKey, label: 'Suplier Barang', icon: <Truck className="w-4 h-4 text-indigo-600" />, count: (activeSuppliers || []).length },
-                { id: 'bulk_import', group: 'master', moduleKey: 'bulk_import' as SystemModuleKey, label: 'Import Cepat Excel', icon: <FileSpreadsheet className="w-4 h-4 text-emerald-600" /> },
-
-                // 3. INVENTORI & STOK
-                { id: 'stock_card', group: 'inventory', moduleKey: 'stock_card' as SystemModuleKey, label: 'Kartu Stok & Mutasi', icon: <Layers className="w-4 h-4 text-blue-600" /> },
-                { id: 'stock_opname', group: 'inventory', moduleKey: 'stock_opname' as SystemModuleKey, label: 'Opname Stok Fisik', icon: <ClipboardCheck className="w-4 h-4 text-emerald-600" /> },
-                { id: 'stock_mutations', group: 'inventory', moduleKey: 'stock_mutations' as SystemModuleKey, label: 'Mutasi Antar Cabang', icon: <ArrowLeftRight className="w-4 h-4 text-purple-600" /> },
-                { id: 'purchase_orders', group: 'inventory', moduleKey: 'purchases' as SystemModuleKey, label: '1. Pemesanan Pembelian (PO)', icon: <ClipboardList className="w-4 h-4 text-blue-600" />, count: (activePurchases || []).filter(p => p.type === 'po_order' || (!p.stockUpdated && p.status !== 'received')).length },
-                { id: 'purchases', group: 'inventory', moduleKey: 'purchases' as SystemModuleKey, label: '2. Pembelian & Stok Masuk', icon: <ShoppingBag className="w-4 h-4 text-emerald-600" />, count: (activePurchases || []).filter(p => p.type === 'purchase_invoice' || p.stockUpdated || p.status === 'received').length },
-
-                // 4. PROMO & PELANGGAN
-                { id: 'promos', group: 'marketing', moduleKey: 'promos' as SystemModuleKey, label: 'Promo & Banner Toko', icon: <Megaphone className="w-4 h-4 text-orange-600" />, count: (activeStorePromos || []).length },
-                { id: 'vouchers', group: 'marketing', moduleKey: 'vouchers' as SystemModuleKey, label: 'Voucher & Diskon', icon: <Ticket className="w-4 h-4 text-amber-600" />, count: (vouchers || []).length },
-                { id: 'points_rewards', group: 'marketing', moduleKey: 'points_rewards' as SystemModuleKey, label: 'Poin Belanja & Loyalitas', icon: <Coins className="w-4 h-4 text-amber-500" /> },
-                ...(onOpenPromoEditor ? [{
-                  id: 'customer_promo_editor' as any,
-                  group: 'marketing' as const,
-                  moduleKey: 'promos' as SystemModuleKey,
-                  label: 'Iklan Member (Sign In/Up)',
-                  icon: <Megaphone className="w-4 h-4 text-amber-600 animate-pulse" />,
-                  onClickAction: onOpenPromoEditor
-                }] : []),
-                { id: 'push_notifications', group: 'marketing', moduleKey: 'push_notifications' as SystemModuleKey, label: 'Push Notifikasi Promo', icon: <BellRing className="w-4 h-4 text-rose-500" /> },
-
-                // 5. CABANG & PENGATURAN TOKO
-                { id: 'stores', group: 'settings', moduleKey: 'stores' as SystemModuleKey, label: 'Cabang Toko', icon: <StoreIcon className="w-4 h-4 text-purple-600" />, count: (stores || []).length },
-                { id: 'subdomains', group: 'settings', moduleKey: 'stores' as SystemModuleKey, label: 'Subdomain Terdaftar', icon: <Globe className="w-4 h-4 text-cyan-600" /> },
-                ...(hasSubdomainAuthority ? [{
-                  id: 'subdomain_modules',
-                  group: 'settings' as const,
-                  moduleKey: 'stores' as SystemModuleKey,
-                  label: 'Kontrol Modul Subdomain',
-                  icon: <Sliders className="w-4 h-4 text-indigo-600" />
-                }] : []),
-                { id: 'store_doku_settings', group: 'settings', moduleKey: 'brand_info' as SystemModuleKey, label: 'Identitas Toko & Toko Bebas', icon: <CreditCard className="w-4 h-4 text-red-500" /> },
-                { id: 'receipts', group: 'settings', moduleKey: 'receipts' as SystemModuleKey, label: 'Struk Info Toko', icon: <Receipt className="w-4 h-4 text-blue-600" />, count: (activeReceiptConfigs || []).length },
-                { id: 'couriers', group: 'settings', moduleKey: 'couriers' as SystemModuleKey, label: 'Kurir & Armada', icon: <Bike className="w-4 h-4 text-blue-600" />, count: (activeCouriers || []).length },
-                { id: 'expeditions', group: 'settings', moduleKey: 'couriers' as SystemModuleKey, label: 'Ekspedisi & Tarif Ongkir', icon: <Truck className="w-4 h-4 text-amber-500" />, count: (activeExpeditionServices || []).length },
-                { id: 'brand_info', group: 'settings', moduleKey: 'brand_info' as SystemModuleKey, label: 'Header & Identitas Toko', icon: <Palette className="w-4 h-4 text-amber-500" /> },
-                { id: 'splash_screen', group: 'settings', moduleKey: 'brand_info' as SystemModuleKey, label: 'Splash Screen Editor', icon: <Sparkles className="w-4 h-4 text-orange-500" /> },
-                { id: 'live_stream', group: 'settings', moduleKey: 'promos' as SystemModuleKey, label: 'Live Streaming Toko (TikTok/Shopee)', icon: <Radio className="w-4 h-4 text-red-500 animate-pulse" /> },
-
-                // 6. USER, KEAMANAN & SERVER
-                { id: 'users', group: 'system', moduleKey: 'users' as SystemModuleKey, label: 'Manajemen User', icon: <Users className="w-4 h-4 text-emerald-600" />, count: (staffUsers || []).length },
-                { id: 'permissions', group: 'system', moduleKey: 'users' as SystemModuleKey, label: 'Hak Akses Modul', icon: <Shield className="w-4 h-4 text-emerald-600" /> },
-                { id: 'mysql_db', group: 'system', moduleKey: 'stores' as SystemModuleKey, label: 'Database MySQL & phpMyAdmin', icon: <Database className="w-4 h-4 text-emerald-600" /> },
-                { id: 'vps_deploy', group: 'system', moduleKey: 'stores' as SystemModuleKey, label: 'Deploy & Server VPS', icon: <Rocket className="w-4 h-4 text-indigo-600" /> },
-                { id: 'seo_google', group: 'system', moduleKey: 'stores' as SystemModuleKey, label: 'SEO & Google Search', icon: <Search className="w-4 h-4 text-sky-600" /> },
-              ]
-                .filter((item) => selectedGroup === 'all' || item.group === selectedGroup)
-                .map((item) => {
-                  const perm = currentUserPermissions[item.moduleKey] || { canView: false, canEdit: false };
+            {/* Starred / Quick Access Section */}
+            <div className="pt-4 border-t border-slate-100">
+              {!isSidebarCollapsed && (
+                <div className="px-3 mb-2 text-[10px] font-bold uppercase tracking-[0.08em] text-slate-400">
+                  Akses Cepat
+                </div>
+              )}
+              <nav className="space-y-0.5">
+                {sidebarStarredItems.map((item) => {
                   const isActive = activeTab === item.id;
-                  const isSubDisabled = isModuleDisabledBySubdomain(item.id);
                   return (
                     <button
-                      key={item.id}
-                      data-active={isActive ? "true" : "false"}
-                      onClick={() => {
-                        if ((item as any).onClickAction) {
-                          (item as any).onClickAction();
-                          return;
-                        }
-                        setActiveTab(item.id as any);
-                        setIsAddingProduct(false);
-                        setIsAddingStore(false);
-                        setIsAddingUser(false);
-                        setIsAddingVoucher(false);
-                      }}
-                      className={`shrink-0 px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+                      key={`starred-${item.id}`}
+                      type="button"
+                      onClick={() => handleSelectNavItem(item)}
+                      title={isSidebarCollapsed ? item.label : undefined}
+                      className={`w-full flex items-center ${isSidebarCollapsed ? 'lg:justify-center px-2.5' : 'px-3 gap-3'} py-2 rounded-xl text-[13px] transition-colors cursor-pointer ${
                         isActive
-                          ? 'bg-blue-600 text-white shadow-xs font-extrabold ring-2 ring-blue-600/30'
-                          : isSubDisabled
-                          ? 'text-stone-400 hover:text-stone-700 bg-amber-50/60 border border-amber-200/60'
-                          : !perm.canView
-                          ? 'text-stone-400 hover:text-stone-600 hover:bg-stone-100 bg-stone-50/50'
-                          : 'text-stone-700 hover:text-stone-950 hover:bg-stone-100'
+                          ? 'bg-[#EEF2F6] text-slate-900 font-semibold'
+                          : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900 font-medium'
                       }`}
-                      title={
-                        isSubDisabled
-                          ? `Modul ${item.label} dinonaktifkan di subdomain ini oleh Administrator Domain Utama`
-                          : !perm.canView
-                          ? `Modul ${item.label} dibatasi untuk peran ${getRoleDisplayName(currentUser?.role || 'kasir')}`
-                          : !perm.canEdit
-                          ? `Modul ${item.label} (Hanya Lihat)`
-                          : `Modul ${item.label} (Akses Penuh)`
-                      }
                     >
-                      {item.icon}
-                      <span>
-                        {item.label} {item.count !== undefined ? `(${item.count})` : ''}
+                      <span className={`shrink-0 ${isActive ? 'text-[#A21CAF]' : 'text-slate-400'}`}>
+                        {item.icon}
                       </span>
-                      {isSubDisabled ? (
-                        <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-rose-100 text-rose-800 border border-rose-200" title="Dinonaktifkan oleh Domain Utama">
-                          Nonaktif
-                        </span>
-                      ) : !perm.canView ? (
-                        <span className="p-0.5 rounded bg-stone-200/80 text-stone-600" title="Terkunci">
-                          <Lock className="w-2.5 h-2.5" />
-                        </span>
-                      ) : !perm.canEdit ? (
-                        <span className={`text-[9px] font-bold px-1.5 py-0.2 rounded border ${
-                          isActive ? 'bg-blue-500 text-white border-blue-400' : 'bg-amber-100 text-amber-800 border-amber-200'
-                        }`} title="Hanya Lihat">
-                          Lihat
-                        </span>
-                      ) : null}
+                      {!isSidebarCollapsed && (
+                        <span className="truncate">{item.shortLabel || item.label}</span>
+                      )}
                     </button>
                   );
                 })}
+              </nav>
             </div>
-
-            {/* Tombol Geser Kanan Tab Menu */}
-            <button
-              type="button"
-              onClick={() => scrollTabs('right')}
-              className="hidden sm:flex items-center justify-center w-7 h-7 rounded-lg text-stone-500 hover:text-stone-900 hover:bg-stone-100 shrink-0 cursor-pointer transition-colors"
-              title="Geser Tab ke Kanan"
-            >
-              <ChevronRight className="w-4 h-4" />
-            </button>
           </div>
-        </div>
 
-        {/* Quick KPI Stats Summary (Collapsible & Compact) */}
-        {showKpiSummary && (
-          <div className="shrink-0 bg-stone-50 border-b border-stone-200 p-3 sm:px-6 text-xs transition-all animate-in fade-in duration-200 no-print">
-            <div className="flex items-center justify-between mb-2">
-              <div className="text-[11px] font-bold text-stone-500 uppercase tracking-wider flex items-center gap-1.5">
-                <BarChart3 className="w-3.5 h-3.5 text-stone-500" />
-                <span>Ringkasan Performa & Indikator Toko</span>
-              </div>
+          {/* Sidebar Bottom Summary */}
+          {!isSidebarCollapsed && (
+            <div className="p-3 border-t border-slate-100">
               <button
                 type="button"
-                onClick={() => setShowKpiSummary(false)}
-                className="text-[11px] font-bold text-stone-500 hover:text-stone-800 flex items-center gap-1 px-2 py-0.5 rounded-md hover:bg-stone-200 cursor-pointer transition-colors"
-                title="Sembunyikan panel metrik untuk memperluas area modul"
+                onClick={() => setConfirmExitAction('close')}
+                className="w-full px-3 py-2 rounded-xl bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer"
               >
-                <span>Sembunyikan</span>
-                <ChevronUp className="w-3 h-3" />
+                <StoreIcon className="w-3.5 h-3.5 text-slate-500" />
+                <span>Kembali ke Toko</span>
               </button>
             </div>
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 sm:gap-3">
-              <div className="bg-white p-2.5 rounded-2xl border border-stone-200 flex items-center gap-2.5 shadow-2xs">
-                <div className="w-8 h-8 rounded-xl bg-blue-100 text-blue-700 flex items-center justify-center font-bold shrink-0">
-                  <Boxes className="w-4 h-4" />
-                </div>
-                <div className="min-w-0">
-                  <div className="text-[10px] font-semibold text-stone-400 uppercase truncate">Total Produk</div>
-                  <div className="text-xs sm:text-sm font-black text-stone-900 truncate">{totalProducts} Item</div>
-                </div>
-              </div>
+          )}
+        </aside>
 
-              <div className="bg-white p-2.5 rounded-2xl border border-stone-200 flex items-center gap-2.5 shadow-2xs">
-                <div className="w-8 h-8 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center font-bold shrink-0">
-                  <DollarSign className="w-4 h-4" />
-                </div>
-                <div className="min-w-0">
-                  <div className="text-[10px] font-semibold text-stone-400 uppercase truncate">Omzet Kasir</div>
-                  <div className="text-xs sm:text-sm font-black text-emerald-700 truncate">{formatRupiah(totalRevenue)}</div>
-                </div>
-              </div>
+        {/* RIGHT MAIN WORKSPACE COLUMN */}
+        <div className="flex-1 min-w-0 flex flex-col bg-[#F8FAFC] overflow-hidden">
 
-              <div className="bg-white p-2.5 rounded-2xl border border-stone-200 flex items-center gap-2.5 shadow-2xs">
-                <div className="w-8 h-8 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center font-bold shrink-0">
-                  <Receipt className="w-4 h-4" />
-                </div>
-                <div className="min-w-0">
-                  <div className="text-[10px] font-semibold text-stone-400 uppercase truncate">Pesanan Penjualan</div>
-                  <div className="text-xs sm:text-sm font-black text-stone-900 truncate">{orders.length} Order</div>
-                </div>
-              </div>
+          {/* Minimalist White Top Header */}
+          <header className="h-16 shrink-0 px-4 sm:px-6 border-b border-slate-200/75 bg-white flex items-center justify-between gap-3 z-30 no-print">
+            <div className="flex items-center gap-3 min-w-0 flex-1 max-w-lg">
+              {/* Mobile Menu Button */}
+              <button
+                type="button"
+                onClick={() => setIsMobileSidebarOpen(true)}
+                className="lg:hidden p-2 rounded-xl text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer shrink-0"
+                aria-label="Buka menu navigasi"
+              >
+                <Menu className="w-5 h-5" />
+              </button>
 
-              <div className="bg-white p-2.5 rounded-2xl border border-stone-200 flex items-center gap-2.5 shadow-2xs">
-                <div className="w-8 h-8 rounded-xl bg-teal-100 text-teal-700 flex items-center justify-center font-bold shrink-0">
-                  <ShoppingBag className="w-4 h-4" />
-                </div>
-                <div className="min-w-0">
-                  <div className="text-[10px] font-semibold text-stone-400 uppercase truncate">Pembelian Masuk</div>
-                  <div className="text-xs sm:text-sm font-black text-teal-700 truncate">{activePurchases.length} PO Masuk</div>
-                </div>
-              </div>
+              {/* Desktop Collapse Toggle */}
+              <button
+                type="button"
+                onClick={() => setIsSidebarCollapsed(prev => !prev)}
+                className="hidden lg:flex p-2 rounded-xl text-slate-400 hover:text-slate-800 hover:bg-slate-100 transition-colors cursor-pointer shrink-0"
+                title={isSidebarCollapsed ? 'Perluas sidebar' : 'Ciutkan sidebar'}
+              >
+                <PanelLeft className="w-4 h-4" />
+              </button>
 
-              <div className="bg-white p-2.5 rounded-2xl border border-stone-200 flex items-center gap-2.5 shadow-2xs">
-                <div className="w-8 h-8 rounded-xl bg-indigo-100 text-indigo-700 flex items-center justify-center font-bold shrink-0">
-                  <Truck className="w-4 h-4" />
-                </div>
-                <div className="min-w-0">
-                  <div className="text-[10px] font-semibold text-stone-400 uppercase truncate">Mitra Suplier</div>
-                  <div className="text-xs sm:text-sm font-black text-indigo-700 truncate">{activeSuppliers.length} Suplier</div>
-                </div>
-              </div>
-
-              <div className="bg-white p-2.5 rounded-2xl border border-stone-200 flex items-center gap-2.5 shadow-2xs">
-                <div className="w-8 h-8 rounded-xl bg-sky-100 text-sky-700 flex items-center justify-center font-bold shrink-0">
-                  <Users className="w-4 h-4" />
-                </div>
-                <div className="min-w-0">
-                  <div className="text-[10px] font-semibold text-stone-400 uppercase truncate">Member Aktif</div>
-                  <div className="text-xs sm:text-sm font-black text-sky-700 truncate">{activeCustomers.length} Member</div>
-                </div>
+              {/* Quick Module Search Input */}
+              <div className="relative flex-1 min-w-0 max-w-xs">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={adminMenuSearch}
+                  onFocus={() => setIsMenuSearchFocused(true)}
+                  onChange={e => setAdminMenuSearch(e.target.value)}
+                  placeholder="Cari modul..."
+                  className="w-full pl-9 pr-3 py-2 bg-slate-50 hover:bg-slate-100/70 focus:bg-white border border-slate-200/80 focus:border-[#C026D3]/50 rounded-xl text-xs sm:text-sm text-slate-800 placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-fuchsia-100 transition-all"
+                />
+                {isMenuSearchFocused && filteredMenuSearch.length > 0 && (
+                  <>
+                    <div className="fixed inset-0 z-40" onClick={() => setIsMenuSearchFocused(false)} />
+                    <div className="absolute left-0 right-0 top-full mt-1.5 bg-white rounded-2xl shadow-xl border border-slate-200 py-1.5 z-50 max-h-72 overflow-y-auto">
+                      {filteredMenuSearch.map((item) => (
+                        <button
+                          key={`search-${item.id}`}
+                          type="button"
+                          onClick={() => handleSelectNavItem(item)}
+                          className="w-full px-3.5 py-2 text-left hover:bg-slate-50 flex items-center gap-2.5 text-xs font-medium text-slate-700 cursor-pointer"
+                        >
+                          <span className="text-slate-400">{item.icon}</span>
+                          <span className="truncate">{item.label}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </>
+                )}
               </div>
             </div>
-          </div>
-        )}
 
-        {/* Mini KPI Bar saat panel metrik diciutkan (Menghemat ruang vertikal layar untuk modul) */}
-        {!showKpiSummary && (
-          <div className="shrink-0 bg-stone-50/90 border-b border-stone-200 px-3 sm:px-6 py-1.5 flex items-center justify-between text-[11px] text-stone-500 no-print">
-            <div className="flex items-center gap-2 sm:gap-4 overflow-hidden truncate">
-              <span className="font-semibold text-stone-700">Omzet: <strong className="text-emerald-700">{formatRupiah(totalRevenue)}</strong></span>
-              <span className="text-stone-300">•</span>
-              <span><strong>{orders.length}</strong> Pesanan</span>
-              <span className="text-stone-300">•</span>
-              <span className="hidden sm:inline"><strong>{totalProducts}</strong> Produk</span>
+            {/* Right Header Controls */}
+            <div className="flex items-center gap-2 shrink-0">
+              <div className="hidden sm:block">
+                <OfflineSyncBadge />
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setShowKpiSummary(prev => !prev)}
+                className={`hidden md:flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
+                  showKpiSummary
+                    ? 'bg-fuchsia-50 text-[#A21CAF] border-fuchsia-200'
+                    : 'bg-white hover:bg-slate-50 text-slate-600 border-slate-200/90'
+                }`}
+                title="Tampilkan atau sembunyikan ringkasan KPI"
+              >
+                <BarChart3 className="w-3.5 h-3.5" />
+                <span>Ringkasan KPI</span>
+              </button>
+
+              {onOpenChat && (
+                <button
+                  type="button"
+                  onClick={onOpenChat}
+                  className="p-2 rounded-xl bg-white hover:bg-slate-50 text-slate-600 border border-slate-200/90 transition-colors cursor-pointer shrink-0"
+                  title="Buka Chat Pelanggan Toko"
+                >
+                  <MessageSquare className="w-4 h-4" />
+                </button>
+              )}
+
+              <div className="h-6 w-px bg-slate-200 mx-0.5 hidden sm:block" />
+
+              {/* User Profile Chip */}
+              <div className="flex items-center gap-2.5 pr-1">
+                <div className="w-8 h-8 rounded-full bg-gradient-to-br from-[#C026D3] to-[#7C3AED] text-white font-bold text-xs flex items-center justify-center shadow-xs shrink-0">
+                  {userInitial}
+                </div>
+                <div className="hidden xl:block leading-tight text-left min-w-0">
+                  <div className="text-xs font-bold text-slate-900 truncate max-w-[110px]">
+                    {currentUser.name}
+                  </div>
+                  <div className="text-[10px] text-slate-400">
+                    {getRoleDisplayName(currentUser?.role || 'kasir')}
+                  </div>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setConfirmExitAction('logout')}
+                className="p-2 rounded-xl text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer shrink-0"
+                title="Keluar Sesi"
+              >
+                <LogOut className="w-4 h-4" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setConfirmExitAction('close')}
+                className="p-2 rounded-xl text-slate-400 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer shrink-0"
+                title="Tutup Panel Admin & Kembali ke Toko"
+              >
+                <X className="w-4 h-4" />
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => setShowKpiSummary(true)}
-              className="font-bold text-blue-600 hover:text-blue-800 flex items-center gap-1 cursor-pointer transition-colors shrink-0 text-xs ml-2"
-              title="Buka panel ringkasan indikator lengkap"
-            >
-              <span>Metrik Toko</span>
-              <ChevronDown className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        )}
+          </header>
 
-        {/* Tab Body - Area modul yang dapat digulir mandiri tanpa pernah menutup tab menu */}
-        <div className="p-3 sm:p-6 flex-1 min-h-0 overflow-y-auto relative">
-          {isModuleDisabledBySubdomain(activeTab) ? (
-            renderSubdomainDisabledNotice(
-              CONTROLLABLE_SUBDOMAIN_MODULES.find(m => m.id === activeTab)?.name || activeTab
-            )
-          ) : (
-            <>
+          {/* Main Scrollable Content Area */}
+          <div className="flex-1 min-h-0 overflow-y-auto p-3 sm:p-5 lg:p-6">
+            <div className="bg-white rounded-2xl border border-slate-200/75 shadow-[0_1px_3px_rgba(15,23,42,0.03)] min-h-full flex flex-col">
+
+              {/* Content Title & Clean Group Underline Tabs */}
+              <div className="px-4 sm:px-6 pt-5 border-b border-slate-100 no-print">
+                <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+                  <div className="min-w-0">
+                    <h2 className="text-lg sm:text-xl font-extrabold text-slate-900 tracking-tight truncate">
+                      {activeNavItem?.label || 'Panel Admin'}
+                    </h2>
+                    <div className="flex items-center gap-2 text-xs text-slate-400 mt-0.5">
+                      <span>{activeTenantIdentity.storeName}</span>
+                      <span aria-hidden="true">·</span>
+                      <span className="tabular-nums">
+                        Akses {accessibleCount}/{SYSTEM_MODULES.length} modul
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Quick Group Selector Chips */}
+                  <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none">
+                    {moduleGroups.filter(g => g.id !== 'all').map((grp) => {
+                      const isGrpActive = activeGroupKey === grp.id;
+                      return (
+                        <button
+                          key={grp.id}
+                          type="button"
+                          onClick={() => {
+                            setSelectedGroup(grp.id);
+                            setActiveTab(grp.defaultTab);
+                          }}
+                          className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                            isGrpActive
+                              ? 'bg-[#EEF2F6] text-slate-900 font-semibold'
+                              : 'text-slate-500 hover:text-slate-900 hover:bg-slate-50'
+                          }`}
+                        >
+                          {grp.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Reference-Style Underline Sub-Module Tabs */}
+                <div
+                  ref={tabScrollRef}
+                  className="flex items-center gap-5 overflow-x-auto scrollbar-none -mb-px"
+                >
+                  {subTabsForActiveGroup.map((item) => {
+                    const perm = currentUserPermissions[item.moduleKey] || { canView: false, canEdit: false };
+                    const isActive = activeTab === item.id;
+                    const isSubDisabled = isModuleDisabledBySubdomain(item.id);
+                    return (
+                      <button
+                        key={item.id}
+                        data-active={isActive ? 'true' : 'false'}
+                        type="button"
+                        onClick={() => handleSelectNavItem(item)}
+                        className={`shrink-0 pb-3 pt-1 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap cursor-pointer border-b-2 transition-colors ${
+                          isActive
+                            ? 'border-[#C026D3] text-slate-900'
+                            : isSubDisabled || !perm.canView
+                            ? 'border-transparent text-slate-300 hover:text-slate-500'
+                            : 'border-transparent text-slate-500 hover:text-slate-800'
+                        }`}
+                      >
+                        <span className={isActive ? 'text-[#A21CAF]' : 'text-slate-400'}>
+                          {item.icon}
+                        </span>
+                        <span>{item.shortLabel || item.label}</span>
+                        {item.count !== undefined && (
+                          <span className="text-[11px] text-slate-400 font-normal tabular-nums">
+                            {item.count}
+                          </span>
+                        )}
+                        {!perm.canView && !isSubDisabled && (
+                          <Lock className="w-3 h-3 text-slate-300" />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Collapsible Clean KPI Strip */}
+              {showKpiSummary && (
+                <div className="px-4 sm:px-6 py-4 bg-slate-50/60 border-b border-slate-100 no-print">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+                    <div className="bg-white p-3 rounded-xl border border-slate-200/75">
+                      <div className="text-[11px] font-medium text-slate-400">Total Produk</div>
+                      <div className="text-sm font-extrabold text-slate-900 mt-0.5 tabular-nums">{totalProducts} item</div>
+                    </div>
+                    <div className="bg-white p-3 rounded-xl border border-slate-200/75">
+                      <div className="text-[11px] font-medium text-slate-400">Omzet Kasir</div>
+                      <div className="text-sm font-extrabold text-emerald-700 mt-0.5 tabular-nums">{formatRupiah(totalRevenue)}</div>
+                    </div>
+                    <div className="bg-white p-3 rounded-xl border border-slate-200/75">
+                      <div className="text-[11px] font-medium text-slate-400">Pesanan</div>
+                      <div className="text-sm font-extrabold text-slate-900 mt-0.5 tabular-nums">{orders.length} order</div>
+                    </div>
+                    <div className="bg-white p-3 rounded-xl border border-slate-200/75">
+                      <div className="text-[11px] font-medium text-slate-400">Pembelian</div>
+                      <div className="text-sm font-extrabold text-slate-900 mt-0.5 tabular-nums">{activePurchases.length} PO</div>
+                    </div>
+                    <div className="bg-white p-3 rounded-xl border border-slate-200/75">
+                      <div className="text-[11px] font-medium text-slate-400">Suplier</div>
+                      <div className="text-sm font-extrabold text-slate-900 mt-0.5 tabular-nums">{activeSuppliers.length} mitra</div>
+                    </div>
+                    <div className="bg-white p-3 rounded-xl border border-slate-200/75">
+                      <div className="text-[11px] font-medium text-slate-400">Member Aktif</div>
+                      <div className="text-sm font-extrabold text-[#A21CAF] mt-0.5 tabular-nums">{activeCustomers.length} member</div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Active Module Body */}
+              <div className="p-4 sm:p-6 flex-1 min-h-0 relative">
+                {isModuleDisabledBySubdomain(activeTab) ? (
+                  renderSubdomainDisabledNotice(
+                    CONTROLLABLE_SUBDOMAIN_MODULES.find(m => m.id === activeTab)?.name || activeTab
+                  )
+                ) : (
+                  <>
               {/* TAB: PENJUALAN KASIR (POS MINIMARKET) DENGAN DISPLAY TOTAL BELANJA BESAR */}
               {activeTab === 'pos_cashier' && (!currentUserPermissions.orders?.canView ? (
             renderAccessDenied('Penjualan Kasir (POS)')
@@ -3647,17 +3736,17 @@ DJARUM 76 MANGGA | 16500 | 30 | rokok-tembakau | Djarum`);
                 </form>
               ) : (
                 <>
-                  {/* Top Bar Actions */}
-                  <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
+                  {/* Top Bar Actions (Clean SaaS Toolbar Style) */}
+                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
                     <div className="relative w-full sm:w-80">
                       <input
                         type="text"
                         value={productSearch}
                         onChange={e => setProductSearch(e.target.value)}
-                        placeholder="Cari nama, brand, atau barcode..."
-                        className="w-full pl-9 pr-3 py-2 bg-stone-50 border border-stone-300 rounded-xl text-xs focus:ring-2 focus:ring-blue-100"
+                        placeholder="Cari nama produk, merk, atau barcode..."
+                        className="w-full pl-9 pr-3 py-2 bg-slate-50 hover:bg-white focus:bg-white border border-slate-200 focus:border-[#C026D3]/60 rounded-xl text-xs text-slate-800 placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-fuchsia-100 transition-all"
                       />
-                      <Search className="w-3.5 h-3.5 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                      <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
@@ -3667,27 +3756,26 @@ DJARUM 76 MANGGA | 16500 | 30 | rokok-tembakau | Djarum`);
                           setCalcProductId(products[0]?.id || '');
                           setShowConversionCalculator(true);
                         }}
-                        className="flex-1 sm:flex-none px-3 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-xs font-bold flex items-center justify-center gap-1.5 shadow-2xs transition-transform active:scale-95"
+                        className="flex-1 sm:flex-none px-3 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
                       >
-                        <Calculator className="w-3.5 h-3.5 text-amber-600" />
-                        <span>Kalkulator & Simulasi Konversi</span>
+                        <Calculator className="w-3.5 h-3.5 text-slate-500" />
+                        <span>Kalkulator Konversi</span>
                       </button>
 
-                      {/* TOMBOL EKSPOR KATALOG EXCEL / CSV */}
                       <button
                         type="button"
                         onClick={() => setIsExportModalOpen(true)}
-                        className="flex-1 sm:flex-none px-3.5 py-2 rounded-xl bg-teal-50 hover:bg-teal-100 text-teal-900 border border-teal-200 text-xs font-bold flex items-center justify-center gap-1.5 shadow-2xs transition-transform active:scale-95 cursor-pointer"
-                        title="Ekspor seluruh atau sebagian data katalog produk ke format Excel (.xls) atau CSV"
+                        className="flex-1 sm:flex-none px-3 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                        title="Ekspor katalog produk ke Excel (.xls) atau CSV"
                       >
-                        <Download className="w-3.5 h-3.5 text-teal-700" />
-                        <span>Ekspor Excel / CSV</span>
+                        <Download className="w-3.5 h-3.5 text-slate-500" />
+                        <span>Ekspor Excel</span>
                       </button>
 
                       {currentUserPermissions.bulk_import?.canView && (
                         <button
                           onClick={() => setActiveTab('bulk_import')}
-                          className="flex-1 sm:flex-none px-3 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-bold flex items-center justify-center gap-1.5"
+                          className="flex-1 sm:flex-none px-3 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
                         >
                           <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" />
                           <span>Import Excel</span>
@@ -3697,7 +3785,7 @@ DJARUM 76 MANGGA | 16500 | 30 | rokok-tembakau | Djarum`);
                       {currentUserPermissions.products?.canEdit && (
                         <button
                           onClick={handleOpenAdd}
-                          className="flex-1 sm:flex-none px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm"
+                          className="flex-1 sm:flex-none px-4 py-2 rounded-xl bg-gradient-to-r from-[#C026D3] to-[#A21CAF] hover:from-[#A21CAF] hover:to-[#86198F] text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm shadow-fuchsia-900/15 transition-all cursor-pointer whitespace-nowrap"
                         >
                           <Plus className="w-4 h-4" />
                           <span>Tambah Produk</span>
@@ -3706,22 +3794,22 @@ DJARUM 76 MANGGA | 16500 | 30 | rokok-tembakau | Djarum`);
                     </div>
                   </div>
 
-                  {/* Products Table */}
-                  <div className="border border-stone-200 rounded-2xl overflow-hidden shadow-2xs">
-                    <div className="overflow-x-auto max-h-[50vh]">
+                  {/* Products Table (Airy Minimalist SaaS Table) */}
+                  <div className="border border-slate-200/80 rounded-2xl overflow-hidden bg-white">
+                    <div className="overflow-x-auto max-h-[58vh]">
                       <table className="w-full text-left border-collapse text-xs">
                         <thead>
-                          <tr className="bg-stone-100 text-stone-600 font-bold border-b border-stone-200 sticky top-0 z-10">
-                            <th className="p-3">Produk & Satuan</th>
-                            <th className="p-3">Kategori</th>
-                            <th className="p-3">Harga Modal (HPP)</th>
-                            <th className="p-3">Harga Jual & Margin</th>
-                            <th className="p-3">Stok Gudang & Kemasan</th>
-                            <th className="p-3">Barcode</th>
-                            <th className="p-3 text-right">Aksi</th>
+                          <tr className="bg-[#F8FAFC] text-slate-500 text-[11px] font-semibold uppercase tracking-wide border-b border-slate-200/75 sticky top-0 z-10">
+                            <th className="py-3 px-4">Produk & Satuan</th>
+                            <th className="py-3 px-3">Kategori</th>
+                            <th className="py-3 px-3 text-right">Modal (HPP)</th>
+                            <th className="py-3 px-3 text-right">Harga Jual</th>
+                            <th className="py-3 px-3">Status Stok</th>
+                            <th className="py-3 px-3">Barcode</th>
+                            <th className="py-3 px-4 text-right">Aksi</th>
                           </tr>
                         </thead>
-                        <tbody className="divide-y divide-stone-100">
+                        <tbody className="divide-y divide-slate-100">
                           {filteredCatalog.map(p => {
                             const catObj = activeCategories.find(c => c && (c.slug === p.category || c.id === p.category));
                             const catLabel = catObj?.name || p.category || 'Umum';
@@ -3730,98 +3818,72 @@ DJARUM 76 MANGGA | 16500 | 30 | rokok-tembakau | Djarum`);
                             const marginPct = marginRp !== null && p.price > 0 ? Math.round((marginRp / p.price) * 100) : null;
 
                             return (
-                            <tr key={p.id} className="hover:bg-blue-50/40 transition-colors">
-                              <td className="p-3">
-                                <div className="flex items-start gap-2.5">
-                                  <img src={p.image} alt={p.name} className="w-10 h-10 object-cover rounded-lg bg-stone-100 shrink-0 border border-stone-200 mt-0.5" />
+                            <tr key={p.id} className="hover:bg-[#F8FAFC] transition-colors">
+                              <td className="py-3 px-4">
+                                <div className="flex items-center gap-3">
+                                  <img
+                                    src={p.image}
+                                    alt={p.name}
+                                    className="w-9 h-9 object-cover rounded-xl bg-slate-100 shrink-0 border border-slate-200/70"
+                                  />
                                   <div className="min-w-0">
-                                    <div className="font-bold text-stone-900">{p.name}</div>
-                                    <div className="text-[10px] text-stone-500 font-medium">
-                                      {p.brand} • Dasar: <span className="font-bold text-stone-700">{p.unit}</span>
+                                    <div className="font-semibold text-slate-900 truncate max-w-[260px]">{p.name}</div>
+                                    <div className="text-[11px] text-slate-400">
+                                      {p.brand} · Dasar {p.unit}
+                                      {p.unitConversions && p.unitConversions.length > 0 && (
+                                        <span> · {p.unitConversions.length} konversi</span>
+                                      )}
                                     </div>
-                                    {p.unitConversions && p.unitConversions.length > 0 && (
-                                      <div className="flex flex-wrap gap-1 mt-1">
-                                        {p.unitConversions.map((conv, cIdx) => (
-                                          <span
-                                            key={cIdx}
-                                            className="bg-blue-50 text-blue-900 border border-blue-200 px-1.5 py-0.5 rounded text-[9px] font-semibold flex items-center gap-1"
-                                            title={conv.description || `1 ${conv.unitName} = ${conv.totalMultiplier} ${p.unit}`}
-                                          >
-                                            <Boxes className="w-2.5 h-2.5 text-blue-600 shrink-0" />
-                                            <span>1 {conv.unitName} = {conv.totalMultiplier} {p.unit}</span>
-                                          </span>
-                                        ))}
-                                      </div>
-                                    )}
                                   </div>
                                 </div>
                               </td>
-                              <td className="p-3">
-                                <span className="bg-stone-100 text-stone-700 px-2 py-0.5 rounded text-[10px] font-medium inline-block max-w-[130px] truncate" title={catLabel}>
+                              <td className="py-3 px-3">
+                                <span className="bg-slate-100 text-slate-600 px-2.5 py-1 rounded-lg text-[11px] font-medium inline-block max-w-[135px] truncate" title={catLabel}>
                                   {catLabel}
                                 </span>
                               </td>
-                              <td className="p-3">
+                              <td className="py-3 px-3 text-right tabular-nums">
                                 {hpp !== null ? (
-                                  <div className="flex flex-col">
-                                    <span className="font-bold text-amber-900 text-xs">
-                                      {formatRupiah(hpp)}
-                                    </span>
-                                    <span className="text-[9px] text-amber-700">Modal / HPP</span>
-                                  </div>
+                                  <span className="font-medium text-slate-700">{formatRupiah(hpp)}</span>
                                 ) : (
-                                  <span className="text-[10px] text-stone-400 italic">Belum diset</span>
+                                  <span className="text-[11px] text-slate-300">—</span>
                                 )}
                               </td>
-                              <td className="p-3">
-                                <div className="flex flex-col">
-                                  <div className="flex items-center gap-1">
-                                    <span className="font-bold text-blue-900 text-xs">{formatRupiah(p.price)}</span>
-                                    {p.discountPercent ? (
-                                      <span className="text-[10px] bg-red-100 text-red-600 px-1 rounded font-extrabold">
-                                        -{p.discountPercent}%
-                                      </span>
-                                    ) : null}
+                              <td className="py-3 px-3 text-right tabular-nums">
+                                <div className="font-bold text-slate-900">{formatRupiah(p.price)}</div>
+                                {marginRp !== null && marginPct !== null && (
+                                  <div className={`text-[10px] font-medium ${marginRp >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
+                                    {marginRp >= 0 ? '+' : ''}{marginPct}% margin
                                   </div>
-                                  {marginRp !== null && marginPct !== null && (
-                                    <div className="text-[10px] font-semibold flex items-center gap-1 mt-0.5">
-                                      <span className={marginRp >= 0 ? 'text-emerald-700' : 'text-rose-600'}>
-                                        {marginRp >= 0 ? '+' : ''}{formatRupiah(marginRp)} ({marginPct}%)
-                                      </span>
-                                    </div>
-                                  )}
-                                </div>
+                                )}
                               </td>
-                              <td className="p-3">
-                                <div className="flex flex-col gap-1">
-                                  <div className="flex items-center gap-1.5 flex-wrap">
-                                    <span className={`font-bold px-2 py-0.5 rounded-full text-[10px] w-fit ${
-                                      p.stock <= 5 ? 'bg-red-100 text-red-700' : p.stock <= 15 ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-800'
-                                    }`}>
-                                      Sisa: {p.stock} {p.unit || 'Item'}
-                                    </span>
-                                    <span className="bg-blue-50 text-blue-800 border border-blue-200 font-semibold px-1.5 py-0.5 rounded-full text-[9px] w-fit" title="Jumlah barang yang sudah terjual">
-                                      Terjual: {p.soldCount || 0} {p.unit}
-                                    </span>
+                              <td className="py-3 px-3">
+                                <span className={`font-semibold px-2.5 py-1 rounded-lg text-[11px] inline-block tabular-nums whitespace-nowrap ${
+                                  p.stock <= 5
+                                    ? 'bg-rose-50 text-rose-700'
+                                    : p.stock <= 15
+                                    ? 'bg-amber-50 text-amber-700'
+                                    : 'bg-emerald-50 text-emerald-700'
+                                }`}>
+                                  {p.stock} {p.unit || 'Item'}
+                                </span>
+                                {p.unitConversions && p.unitConversions.length > 0 && (
+                                  <div className="text-[10px] text-slate-400 mt-0.5 leading-tight">
+                                    {formatStockBreakdown(p.stock, p.unit, p.unitConversions).compact}
                                   </div>
-                                  {p.unitConversions && p.unitConversions.length > 0 && (
-                                    <span className="text-[10px] text-stone-500 font-medium leading-tight">
-                                      {formatStockBreakdown(p.stock, p.unit, p.unitConversions).compact}
-                                    </span>
-                                  )}
-                                </div>
+                                )}
                               </td>
-                              <td className="p-3 font-mono text-[10px] text-stone-500">
-                                {p.barcode}
+                              <td className="py-3 px-3 font-mono text-[11px] text-slate-500 tabular-nums">
+                                {p.barcode || '—'}
                               </td>
-                              <td className="p-3 text-right space-x-1">
+                              <td className="py-3 px-4 text-right whitespace-nowrap space-x-1">
                                 {currentUserPermissions.stock_card?.canView && (
                                   <button
                                     onClick={() => {
                                       setSelectedStockCardProductId(p.id);
                                       setActiveTab('stock_card');
                                     }}
-                                    className="p-1.5 bg-blue-50 hover:bg-blue-100 rounded-lg text-blue-700 transition-colors"
+                                    className="p-1.5 bg-slate-50 hover:bg-blue-50 rounded-lg text-slate-500 hover:text-blue-600 transition-colors cursor-pointer"
                                     title="Buka Kartu Stok & Histori Mutasi Barang"
                                   >
                                     <Layers className="w-3.5 h-3.5" />
@@ -3831,23 +3893,21 @@ DJARUM 76 MANGGA | 16500 | 30 | rokok-tembakau | Djarum`);
                                   <>
                                     <button
                                       onClick={() => handleOpenEdit(p)}
-                                      className="p-1.5 bg-stone-100 hover:bg-stone-200 rounded-lg text-stone-700"
+                                      className="p-1.5 bg-slate-50 hover:bg-slate-100 rounded-lg text-slate-600 hover:text-slate-900 transition-colors cursor-pointer"
                                       title="Edit Produk"
                                     >
                                       <Edit className="w-3.5 h-3.5" />
                                     </button>
                                     <button
                                       onClick={() => handleDeleteProduct(p.id)}
-                                      className="p-1.5 bg-red-50 hover:bg-red-100 rounded-lg text-red-600"
+                                      className="p-1.5 bg-slate-50 hover:bg-rose-50 rounded-lg text-slate-500 hover:text-rose-600 transition-colors cursor-pointer"
                                       title="Hapus Produk"
                                     >
                                       <Trash2 className="w-3.5 h-3.5" />
                                     </button>
                                   </>
                                 ) : (
-                                  <span className="text-[10px] text-stone-400 font-medium italic px-2 py-0.5 bg-stone-100 rounded">
-                                    Hanya Lihat
-                                  </span>
+                                  <span className="text-[11px] text-slate-400">Hanya Lihat</span>
                                 )}
                               </td>
                             </tr>
@@ -6032,59 +6092,59 @@ DJARUM 76 MANGGA | 16500 | 30 | rokok-tembakau | Djarum`);
             </>
           )}
 
-        </div>
-
-        {/* Footer */}
-        <div className="p-4 border-t border-stone-100 bg-stone-50 flex flex-wrap items-center justify-between gap-3 text-xs shrink-0 no-print">
-          <div className="text-stone-500 flex items-center gap-1.5 flex-wrap">
-            <Settings className="w-3.5 h-3.5 text-stone-400" />
-            <span>{activeTenantIdentity.storeName} POS & Inventory Management v2.5</span>
-            {isAnySubFormOpen && (
-              <span className="bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-bold px-2 py-0.5 rounded-full flex items-center gap-1">
-                <span>⚠️</span>
-                <span>Form Editor Sedang Terbuka</span>
-              </span>
-            )}
+              </div>
+            </div>
           </div>
 
-          <div className="flex items-center gap-2 flex-wrap">
-            {/* Tombol Khusus: Tutup Form/Panel Editor tanpa keluar dari Modul Admin */}
-            {isAnySubFormOpen && (
+          {/* Clean Minimalist Footer */}
+          <footer className="px-4 sm:px-6 py-3 border-t border-slate-200/75 bg-white flex flex-wrap items-center justify-between gap-3 text-xs shrink-0 no-print">
+            <div className="text-slate-400 flex items-center gap-2 flex-wrap">
+              <span>{activeTenantIdentity.storeName}</span>
+              {isAnySubFormOpen && (
+                <span className="text-amber-700 font-medium">
+                  · Form editor sedang terbuka
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2 flex-wrap">
+              {isAnySubFormOpen && (
+                <button
+                  type="button"
+                  onClick={handleCloseSubForm}
+                  className="px-3.5 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
+                  title="Tutup form/editor yang aktif tanpa keluar dari modul admin"
+                >
+                  <X className="w-3.5 h-3.5" />
+                  <span>Tutup Form</span>
+                </button>
+              )}
+
               <button
                 type="button"
-                onClick={handleCloseSubForm}
-                className="px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-500 text-stone-950 font-extrabold flex items-center gap-1.5 transition-all shadow-xs cursor-pointer active:scale-95"
-                title="Tutup form/editor yang aktif tanpa keluar dari modul admin"
+                onClick={() => setConfirmExitAction('logout')}
+                className="px-3.5 py-1.5 rounded-xl bg-white hover:bg-slate-50 text-slate-600 border border-slate-200 font-semibold transition-colors cursor-pointer flex items-center gap-1.5"
+                title="Keluar dari sesi akun dan tutup modul admin"
               >
-                <X className="w-4 h-4" />
-                <span>Tutup Form / Batal</span>
+                <LogOut className="w-3.5 h-3.5" />
+                <span>Keluar Sesi</span>
               </button>
-            )}
 
-            <button
-              type="button"
-              onClick={() => setConfirmExitAction('logout')}
-              className="px-4 py-2 rounded-xl bg-stone-200 hover:bg-stone-300 text-stone-700 font-bold transition-all cursor-pointer flex items-center gap-1.5 active:scale-95"
-              title="Keluar dari sesi akun dan tutup modul admin"
-            >
-              <LogOut className="w-3.5 h-3.5 text-stone-600" />
-              <span>Keluar Sesi</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                setConfirmExitAction('close');
-              }}
-              className="px-5 py-2 rounded-xl bg-stone-900 text-white font-bold hover:bg-black transition-all cursor-pointer flex items-center gap-2 shadow-sm active:scale-95"
-              title="Tutup modul admin dan kembali ke halaman toko belanja"
-            >
-              <StoreIcon className="w-4 h-4 text-amber-400" />
-              <span>Tutup Panel & Kembali ke Toko</span>
-            </button>
-          </div>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setConfirmExitAction('close');
+                }}
+                className="px-4 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-semibold transition-colors cursor-pointer flex items-center gap-1.5"
+                title="Tutup modul admin dan kembali ke halaman toko belanja"
+              >
+                <StoreIcon className="w-3.5 h-3.5" />
+                <span>Kembali ke Toko</span>
+              </button>
+            </div>
+          </footer>
         </div>
 
       </div>
