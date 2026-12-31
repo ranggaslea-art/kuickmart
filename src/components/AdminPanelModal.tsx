@@ -80,6 +80,7 @@ import {
   Download,
   Sliders,
   MessageSquare,
+  DatabaseBackup,
   Menu,
   PanelLeft,
 } from 'lucide-react';
@@ -170,6 +171,7 @@ import { CategoryBrandManager } from './CategoryBrandManager';
 import { VpsDeployManager } from './VpsDeployManager';
 import { SeoGoogleManager } from './SeoGoogleManager';
 import { MySqlDatabaseManager } from './MySqlDatabaseManager';
+import { MySqlBackupRestoreManager } from './MySqlBackupRestoreManager';
 import { ProductExportModal } from './ProductExportModal';
 import { ExcelQuickImportManager } from './ExcelQuickImportManager';
 import { 
@@ -183,6 +185,7 @@ import {
   saveStaffUsersToMySql,
   deleteStaffUserFromMySql,
   loginStaffWithMySql,
+  clearAdminSessionToken,
 } from '../lib/mysqlClientApi';
 import { 
   getStoreSlugFromUrl, 
@@ -289,6 +292,7 @@ export type AdminTab =
   | 'vps_deploy'
   | 'seo_google'
   | 'mysql_db'
+  | 'mysql_backup'
   | 'splash_screen'
   | 'live_stream';
 
@@ -958,7 +962,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
         const inventoryTabs = ['stock_card', 'stock_opname', 'stock_mutations', 'purchase_orders', 'purchases'];
         const marketingTabs = ['promos', 'vouchers', 'points_rewards', 'push_notifications'];
         const settingsTabs = ['stores', 'subdomains', 'subdomain_modules', 'store_doku_settings', 'receipts', 'couriers', 'expeditions', 'brand_info', 'splash_screen', 'live_stream'];
-        const systemTabs = ['users', 'permissions', 'mysql_db', 'vps_deploy', 'seo_google'];
+        const systemTabs = ['users', 'permissions', 'mysql_db', 'mysql_backup', 'vps_deploy', 'seo_google'];
 
         if (posTabs.includes(initialTab)) setSelectedGroup('pos');
         else if (masterTabs.includes(initialTab)) setSelectedGroup('master');
@@ -989,6 +993,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
       sessionStorage.removeItem('toko_online_admin_active_user');
       localStorage.removeItem('toko_online_admin_active_user');
     } catch {}
+    clearAdminSessionToken();
     onClose();
   };
 
@@ -997,6 +1002,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
       sessionStorage.removeItem('toko_online_admin_active_user');
       localStorage.removeItem('toko_online_admin_active_user');
     } catch {}
+    clearAdminSessionToken();
     setCurrentUser(null);
     setInputUsername('');
     setInputPin('');
@@ -2446,6 +2452,7 @@ DJARUM 76 MANGGA | 16500 | 30 | rokok-tembakau | Djarum`);
           <button
             type="button"
             onClick={() => {
+              clearAdminSessionToken();
               setCurrentUser(null);
               setInputUsername('');
               setInputPin('');
@@ -2588,6 +2595,7 @@ DJARUM 76 MANGGA | 16500 | 30 | rokok-tembakau | Djarum`);
     { id: 'users', group: 'system', moduleKey: 'users', label: 'Manajemen User', shortLabel: 'Pengguna', icon: <Users className="w-[18px] h-[18px]" />, count: (staffUsers || []).length },
     { id: 'permissions', group: 'system', moduleKey: 'users', label: 'Hak Akses Modul', shortLabel: 'Hak Akses', icon: <Shield className="w-[18px] h-[18px]" /> },
     { id: 'mysql_db', group: 'system', moduleKey: 'stores', label: 'Database MySQL & phpMyAdmin', shortLabel: 'MySQL VPS', icon: <Database className="w-[18px] h-[18px]" />, starred: true },
+    { id: 'mysql_backup', group: 'system', moduleKey: 'stores', label: 'Backup & Restore MySQL', shortLabel: 'Backup & Restore', icon: <DatabaseBackup className="w-[18px] h-[18px]" />, starred: true },
     { id: 'vps_deploy', group: 'system', moduleKey: 'stores', label: 'Deploy & Server VPS', shortLabel: 'Deploy VPS', icon: <Rocket className="w-[18px] h-[18px]" />, starred: true },
     { id: 'seo_google', group: 'system', moduleKey: 'stores', label: 'SEO & Google Search', shortLabel: 'SEO Google', icon: <Search className="w-[18px] h-[18px]" /> },
   ];
@@ -6079,6 +6087,14 @@ DJARUM 76 MANGGA | 16500 | 30 | rokok-tembakau | Djarum`);
               staffUsers={staffUsers}
               orders={orders}
               tenantSlug={currentSlug}
+            />
+          )}
+
+          {/* TAB: BACKUP & RESTORE DATABASE MYSQL */}
+          {activeTab === 'mysql_backup' && (
+            <MySqlBackupRestoreManager
+              currentUserRole={currentUser?.role}
+              onOpenMySqlConfig={() => setActiveTab('mysql_db')}
             />
           )}
 

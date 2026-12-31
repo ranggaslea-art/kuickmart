@@ -629,6 +629,32 @@ export async function deleteStaffUserFromMySql(
   }
 }
 
+const ADMIN_SESSION_TOKEN_KEY = 'lapakoke_admin_session_token';
+
+export function getAdminSessionToken(): string {
+  try {
+    return sessionStorage.getItem(ADMIN_SESSION_TOKEN_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function setAdminSessionToken(token: string | null | undefined): void {
+  try {
+    if (token && token.trim()) {
+      sessionStorage.setItem(ADMIN_SESSION_TOKEN_KEY, token.trim());
+    } else {
+      sessionStorage.removeItem(ADMIN_SESSION_TOKEN_KEY);
+    }
+  } catch {
+    // Abaikan jika sessionStorage tidak tersedia
+  }
+}
+
+export function clearAdminSessionToken(): void {
+  setAdminSessionToken(null);
+}
+
 /**
  * Verifikasi login Admin / Kasir langsung ke database MySQL di server
  * agar bisa login dari perangkat & media mana saja menggunakan password tersimpan di MySQL.
@@ -644,6 +670,7 @@ export async function loginStaffWithMySql({
 }): Promise<{
   success: boolean;
   user?: StaffUser;
+  token?: string;
   message?: string;
   source?: string;
   networkError?: boolean;
@@ -658,9 +685,13 @@ export async function loginStaffWithMySql({
       body: JSON.stringify({ tenantSlug, username, password }),
     });
     const json = await res.json().catch(() => ({}));
+    if (res.ok && json.success && json.token) {
+      setAdminSessionToken(json.token);
+    }
     return {
       success: Boolean(res.ok && json.success),
       user: json.user,
+      token: json.token,
       message: json.message,
       source: json.source,
       networkError: false,
@@ -889,4 +920,260 @@ export async function deleteCustomerFromMySql(
     return false;
   }
 }
+
+// ==========================================
+// MYSQL BACKUP & RESTORE API CLIENT
+// ==========================================
+
+export interface MySqlBackupTableInfo {
+  name: string;
+  rows: number;
+  dataBytes: number;
+  indexBytes: number;
+  totalBytes: number;
+  engine: string;
+  collation: string;
+}
+
+export interface MySqlBackupSnapshotInfo {
+  filename: string;
+  sizeBytes: number;
+  createdAt: string;
+  modifiedAt: string;
+}
+
+export interface MySqlBackupTablesResponse {
+  success: boolean;
+  connected: boolean;
+  message: string;
+  database: string;
+  host?: string;
+  port?: number;
+  version?: string | null;
+  tables: MySqlBackupTableInfo[];
+  totalRows: number;
+  totalBytes: number;
+  snapshots: MySqlBackupSnapshotInfo[];
+  authError?: boolean;
+}
+
+export interface MySqlBackupExportResult {
+  success: boolean;
+  filename?: string;
+  sizeBytes?: number;
+  tableCount?: number;
+  rowCount?: number;
+  savedToDisk?: boolean;
+  sqlContent?: string;
+  snapshots?: MySqlBackupSnapshotInfo[];
+  message: string;
+  connected?: boolean;
+  authError?: boolean;
+}
+
+export interface MySqlRestoreResult {
+  success: boolean;
+  partialSuccess?: boolean;
+  source?: string;
+  totalStatements?: number;
+  executedStatements?: number;
+  failedStatements?: number;
+  errors?: Array<{ index: number; statement: string; error: string }>;
+  safetyBackupFile?: string | null;
+  durationMs?: number;
+  snapshots?: MySqlBackupSnapshotInfo[];
+  blockedReasons?: string[];
+  message: string;
+  connected?: boolean;
+  authError?: boolean;
+}
+
+function getAdminAuthHeaders(extra?: Record<string, string>): Record<string, string> {
+  const token = getAdminSessionToken();
+  return {
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...(extra || {}),
+  };
+}
+
+export async function fetchMySqlBackupTables(): Promise<MySqlBackupTablesResponse> {
+  try {
+    const res = await fetch('/api/mysql/backup/tables', {
+      cache: 'no-cache',
+      headers: getAdminAuthHeaders(),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (res.status === 401 || res.status === 403) {
+      return {
+        success: false,
+        connected: false,
+        authError: true,
+        message: json.message || 'Akses administrator diperlukan.',
+        database: '',
+        tables: [],
+        totalRows: 0,
+        totalBytes: 0,
+        snapshots: [],
+      };
+    }
+    if (!res.ok) {
+      return {
+        success: false,
+        connected: false,
+        message: json.message || 'Gagal memuat daftar tabel MySQL.',
+        database: json.database || '',
+        tables: [],
+        totalRows: 0,
+        totalBytes: 0,
+        snapshots: Array.isArray(json.snapshots) ? json.snapshots : [],
+      };
+    }
+    return {
+      success: Boolean(json.success),
+      connected: Boolean(json.connected),
+      message: json.message || '',
+      database: json.database || '',
+      host: json.host,
+      port: json.port,
+      version: json.version || null,
+      tables: Array.isArray(json.tables) ? json.tables : [],
+      totalRows: Number(json.totalRows) || 0,
+      totalBytes: Number(json.totalBytes) || 0,
+      snapshots: Array.isArray(json.snapshots) ? json.snapshots : [],
+    };
+  } catch (err: any) {
+    return {
+      success: false,
+      connected: false,
+      message: err?.message || 'Tidak dapat menghubungi server backend.',
+      database: '',
+      tables: [],
+      totalRows: 0,
+      totalBytes: 0,
+      snapshots: [],
+    };
+  }
+}
+
+export async function createMySqlBackup(options: {
+  tables?: string[];
+  includeSchema: boolean;
+  includeData: boolean;
+  addDropTable: boolean;
+  saveToServer: boolean;
+  prefix?: string;
+}): Promise<MySqlBackupExportResult> {
+  try {
+    const res = await fetch('/api/mysql/backup/export', {
+      method: 'POST',
+      headers: getAdminAuthHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(options),
+    });
+    const json = await res.json().catch(() => ({}));
+    return {
+      success: Boolean(res.ok && json.success),
+      filename: json.filename,
+      sizeBytes: json.sizeBytes,
+      tableCount: json.tableCount,
+      rowCount: json.rowCount,
+      savedToDisk: json.savedToDisk,
+      sqlContent: json.sqlContent,
+      snapshots: Array.isArray(json.snapshots) ? json.snapshots : undefined,
+      message: json.message || (res.ok ? 'Backup selesai.' : 'Gagal membuat backup database.'),
+      connected: json.connected,
+      authError: res.status === 401 || res.status === 403,
+    };
+  } catch (err: any) {
+    return {
+      success: false,
+      message: err?.message || 'Gagal menghubungi server untuk backup database.',
+    };
+  }
+}
+
+export async function downloadMySqlBackupSnapshot(
+  filename: string
+): Promise<{ success: boolean; message: string }> {
+  try {
+    const res = await fetch(`/api/mysql/backup/snapshots/${encodeURIComponent(filename)}`, {
+      headers: getAdminAuthHeaders(),
+    });
+    if (!res.ok) {
+      const json = await res.json().catch(() => ({}));
+      return {
+        success: false,
+        message: json.message || 'Gagal mengunduh snapshot backup.',
+      };
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return { success: true, message: `File ${filename} sedang diunduh.` };
+  } catch (err: any) {
+    return { success: false, message: err?.message || 'Gagal mengunduh snapshot.' };
+  }
+}
+
+export async function deleteMySqlBackupSnapshot(
+  filename: string
+): Promise<{ success: boolean; message: string; snapshots?: MySqlBackupSnapshotInfo[] }> {
+  try {
+    const res = await fetch(`/api/mysql/backup/snapshots/${encodeURIComponent(filename)}`, {
+      method: 'DELETE',
+      headers: getAdminAuthHeaders(),
+    });
+    const json = await res.json().catch(() => ({}));
+    return {
+      success: Boolean(res.ok && json.success),
+      message: json.message || (res.ok ? 'Snapshot dihapus.' : 'Gagal menghapus snapshot.'),
+      snapshots: Array.isArray(json.snapshots) ? json.snapshots : undefined,
+    };
+  } catch (err: any) {
+    return { success: false, message: err?.message || 'Gagal menghubungi server.' };
+  }
+}
+
+export async function restoreMySqlDatabase(payload: {
+  sqlContent?: string;
+  snapshotFilename?: string;
+  autoBackupBeforeRestore: boolean;
+  stopOnError?: boolean;
+}): Promise<MySqlRestoreResult> {
+  try {
+    const res = await fetch('/api/mysql/restore', {
+      method: 'POST',
+      headers: getAdminAuthHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(payload),
+    });
+    const json = await res.json().catch(() => ({}));
+    return {
+      success: Boolean(res.ok && json.success),
+      partialSuccess: Boolean(json.partialSuccess),
+      source: json.source,
+      totalStatements: json.totalStatements,
+      executedStatements: json.executedStatements,
+      failedStatements: json.failedStatements,
+      errors: Array.isArray(json.errors) ? json.errors : [],
+      safetyBackupFile: json.safetyBackupFile || null,
+      durationMs: json.durationMs,
+      snapshots: Array.isArray(json.snapshots) ? json.snapshots : undefined,
+      blockedReasons: Array.isArray(json.blockedReasons) ? json.blockedReasons : undefined,
+      message: json.message || (res.ok ? 'Restore selesai.' : 'Restore database gagal.'),
+      connected: json.connected,
+      authError: res.status === 401 || res.status === 403,
+    };
+  } catch (err: any) {
+    return {
+      success: false,
+      message: err?.message || 'Gagal menghubungi server untuk restore database.',
+    };
+  }
+}
+
 

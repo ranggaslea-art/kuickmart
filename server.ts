@@ -26,7 +26,20 @@ import {
   testMySqlConnection, 
   initializeMySqlSchema,
   executeRealMySqlQuery,
+  getRealMySqlConnection,
 } from './src/lib/mysqlServer';
+import {
+  MAX_SQL_RESTORE_BYTES,
+  BackupTableInfo,
+  ensureBackupDirectory,
+  generateSafeBackupFilename,
+  resolveSafeSnapshotPath,
+  listBackupSnapshots,
+  splitSqlStatements,
+  validateSqlStatementSafety,
+  analyzeSqlContent,
+  generateMySqlSqlDump,
+} from './src/lib/mysqlBackupHelper';
 
 dotenv.config();
 
@@ -3359,6 +3372,546 @@ async function startServer() {
     res.json(result);
   });
 
+  // ==========================================
+  // ADMIN SESSION TOKEN (HMAC-SHA256) FOR SENSITIVE DB OPS
+  // ==========================================
+  const ADMIN_SESSION_SECRET_FILE = path.join(process.cwd(), 'data', 'admin-session.key');
+  const getAdminSessionSecret = (): string => {
+    if (process.env.ADMIN_SESSION_SECRET && process.env.ADMIN_SESSION_SECRET.length >= 16) {
+      return process.env.ADMIN_SESSION_SECRET;
+    }
+    try {
+      if (fs.existsSync(ADMIN_SESSION_SECRET_FILE)) {
+        const stored = fs.readFileSync(ADMIN_SESSION_SECRET_FILE, 'utf-8').trim();
+        if (stored.length >= 32) return stored;
+      }
+      const generated = crypto.randomBytes(32).toString('hex');
+      const dir = path.dirname(ADMIN_SESSION_SECRET_FILE);
+      if (!fs.existsSync(dir)) {
+        fs.mkdirSync(dir, { recursive: true });
+      }
+      fs.writeFileSync(ADMIN_SESSION_SECRET_FILE, generated, { encoding: 'utf-8', mode: 0o600 });
+      return generated;
+    } catch {
+      // Ephemeral fallback if filesystem is read-only
+      return crypto.createHash('sha256').update(process.cwd() + ':' + process.pid).digest('hex');
+    }
+  };
+  const ADMIN_SESSION_SECRET = getAdminSessionSecret();
+  const ADMIN_SESSION_TTL_MS = 12 * 60 * 60 * 1000; // 12 jam
+
+  interface AdminSessionPayload {
+    username: string;
+    role: 'admin' | 'supervisor' | 'kasir' | 'gudang';
+    name: string;
+    tenantSlug: string;
+    iat: number;
+    exp: number;
+  }
+
+  const createAdminSessionToken = (payload: Omit<AdminSessionPayload, 'iat' | 'exp'>): string => {
+    const now = Date.now();
+    const fullPayload: AdminSessionPayload = {
+      ...payload,
+      iat: now,
+      exp: now + ADMIN_SESSION_TTL_MS,
+    };
+    const encoded = Buffer.from(JSON.stringify(fullPayload), 'utf-8').toString('base64url');
+    const sig = crypto.createHmac('sha256', ADMIN_SESSION_SECRET).update(encoded).digest('base64url');
+    return `${encoded}.${sig}`;
+  };
+
+  const verifyAdminSessionToken = (rawToken: string): AdminSessionPayload | null => {
+    try {
+      const parts = String(rawToken || '').split('.');
+      if (parts.length !== 2) return null;
+      const [encoded, sig] = parts;
+      if (!encoded || !sig) return null;
+      const expected = crypto.createHmac('sha256', ADMIN_SESSION_SECRET).update(encoded).digest('base64url');
+      const sigBuf = Buffer.from(sig, 'utf-8');
+      const expectedBuf = Buffer.from(expected, 'utf-8');
+      if (sigBuf.length !== expectedBuf.length) return null;
+      if (!crypto.timingSafeEqual(sigBuf, expectedBuf)) return null;
+      const decoded = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf-8')) as AdminSessionPayload;
+      if (!decoded || typeof decoded.exp !== 'number' || Date.now() > decoded.exp) return null;
+      return decoded;
+    } catch {
+      return null;
+    }
+  };
+
+  const extractBearerToken = (req: express.Request): string => {
+    const authHeader = String(req.headers['authorization'] || '');
+    if (authHeader.startsWith('Bearer ')) {
+      return authHeader.slice(7).trim();
+    }
+    return '';
+  };
+
+  const requireDbBackupAuth = (allowedRoles: Array<AdminSessionPayload['role']>) => {
+    return (req: express.Request, res: express.Response, next: express.NextFunction) => {
+      const token = extractBearerToken(req);
+      if (!token) {
+        return res.status(401).json({
+          success: false,
+          code: 'AUTH_REQUIRED',
+          message: 'Sesi login administrator diperlukan. Silakan login ulang ke Panel Admin.',
+        });
+      }
+      const session = verifyAdminSessionToken(token);
+      if (!session) {
+        return res.status(401).json({
+          success: false,
+          code: 'INVALID_TOKEN',
+          message: 'Sesi login Anda tidak valid atau telah berakhir. Silakan login ulang.',
+        });
+      }
+      if (!allowedRoles.includes(session.role)) {
+        return res.status(403).json({
+          success: false,
+          code: 'FORBIDDEN_ROLE',
+          message: `Akses ditolak: Role "${session.role}" tidak memiliki izin untuk operasi ini.`,
+        });
+      }
+      (req as any).adminSession = session;
+      next();
+    };
+  };
+
+  // ==========================================
+  // MYSQL BACKUP & RESTORE APIS (ADMIN ONLY)
+  // ==========================================
+
+  // GET /api/mysql/backup/tables - Daftar tabel aktif, statistik ukuran, & snapshot tersimpan
+  app.get('/api/mysql/backup/tables', requireDbBackupAuth(['admin', 'supervisor']), async (_req, res) => {
+    const config = getMySqlConfig();
+    const snapshots = listBackupSnapshots();
+    const real = await getRealMySqlConnection();
+
+    if (!real.ok) {
+      return res.json({
+        success: true,
+        connected: false,
+        message: `MySQL belum terhubung: ${real.error}`,
+        database: config.database,
+        host: config.host,
+        port: config.port,
+        version: null,
+        tables: [],
+        totalRows: 0,
+        totalBytes: 0,
+        snapshots,
+      });
+    }
+
+    const conn = real.connection;
+    try {
+      const [verRows]: any = await conn.query('SELECT VERSION() AS version');
+      const version = String(verRows?.[0]?.version || 'MySQL / MariaDB');
+
+      const [tableMetaRows]: any = await conn.query(
+        `SELECT 
+           TABLE_NAME AS name,
+           TABLE_ROWS AS approxRows,
+           COALESCE(DATA_LENGTH, 0) AS dataBytes,
+           COALESCE(INDEX_LENGTH, 0) AS indexBytes,
+           COALESCE(ENGINE, 'InnoDB') AS engine,
+           COALESCE(TABLE_COLLATION, 'utf8mb4_unicode_ci') AS collation
+         FROM information_schema.TABLES
+         WHERE TABLE_SCHEMA = ? AND TABLE_TYPE = 'BASE TABLE'
+         ORDER BY TABLE_NAME ASC`,
+        [config.database]
+      );
+
+      const tables: BackupTableInfo[] = [];
+      let totalRows = 0;
+      let totalBytes = 0;
+
+      for (const row of tableMetaRows || []) {
+        const tableName = String(row.name || '');
+        if (!tableName) continue;
+        let exactRows = Number(row.approxRows) || 0;
+        try {
+          const safeId = '`' + tableName.replace(/`/g, '``') + '`';
+          const [cntRows]: any = await conn.query(`SELECT COUNT(*) AS cnt FROM ${safeId}`);
+          exactRows = Number(cntRows?.[0]?.cnt ?? exactRows) || 0;
+        } catch {
+          // Gunakan approxRows bila COUNT(*) gagal
+        }
+        const dataBytes = Number(row.dataBytes) || 0;
+        const indexBytes = Number(row.indexBytes) || 0;
+        const rowTotalBytes = dataBytes + indexBytes;
+        totalRows += exactRows;
+        totalBytes += rowTotalBytes;
+        tables.push({
+          name: tableName,
+          rows: exactRows,
+          dataBytes,
+          indexBytes,
+          totalBytes: rowTotalBytes,
+          engine: String(row.engine || 'InnoDB'),
+          collation: String(row.collation || 'utf8mb4_unicode_ci'),
+        });
+      }
+
+      return res.json({
+        success: true,
+        connected: true,
+        message: `Terhubung ke ${version} (${config.database})`,
+        database: config.database,
+        host: config.host,
+        port: config.port,
+        version,
+        tables,
+        totalRows,
+        totalBytes,
+        snapshots,
+      });
+    } catch (err: any) {
+      return res.status(500).json({
+        success: false,
+        connected: false,
+        message: err?.message || 'Gagal membaca daftar tabel MySQL.',
+        database: config.database,
+        tables: [],
+        snapshots,
+      });
+    } finally {
+      try {
+        conn.release();
+      } catch {}
+    }
+  });
+
+  // POST /api/mysql/backup/export - Buat file backup .sql asli dari MySQL
+  app.post('/api/mysql/backup/export', requireDbBackupAuth(['admin', 'supervisor']), async (req, res) => {
+    const {
+      tables: requestedTables,
+      includeSchema = true,
+      includeData = true,
+      addDropTable = true,
+      saveToServer = true,
+      prefix = 'manual',
+    } = req.body || {};
+
+    if (!includeSchema && !includeData) {
+      return res.status(400).json({
+        success: false,
+        message: 'Pilih minimal satu opsi: Struktur Tabel atau Isi Data.',
+      });
+    }
+
+    const real = await getRealMySqlConnection();
+    if (!real.ok) {
+      return res.status(503).json({
+        success: false,
+        connected: false,
+        message: `Database MySQL sedang offline sehingga backup langsung tidak dapat dibuat (${real.error}).`,
+      });
+    }
+
+    const conn = real.connection;
+    try {
+      const [showRows]: any = await conn.query('SHOW FULL TABLES WHERE Table_type = "BASE TABLE"');
+      const validTables: string[] = (showRows || [])
+        .map((r: any) => String(Object.values(r)[0] || ''))
+        .filter(Boolean);
+
+      if (validTables.length === 0) {
+        return res.status(400).json({
+          success: false,
+          message: 'Tidak ditemukan tabel di database MySQL aktif.',
+        });
+      }
+
+      let selectedTables: string[];
+      if (Array.isArray(requestedTables) && requestedTables.length > 0) {
+        const allowSet = new Set(validTables);
+        selectedTables = requestedTables
+          .map((t: any) => String(t))
+          .filter((t: string) => allowSet.has(t));
+        selectedTables = Array.from(new Set(selectedTables));
+        if (selectedTables.length === 0) {
+          return res.status(400).json({
+            success: false,
+            message: 'Tidak ada nama tabel valid yang dipilih.',
+          });
+        }
+      } else {
+        selectedTables = validTables;
+      }
+
+      const dump = await generateMySqlSqlDump(conn, {
+        databaseName: real.config.database,
+        tables: selectedTables,
+        includeSchema: Boolean(includeSchema),
+        includeData: Boolean(includeData),
+        addDropTable: Boolean(addDropTable),
+      });
+
+      const filename = generateSafeBackupFilename(String(prefix || 'manual'));
+      const sizeBytes = Buffer.byteLength(dump.sql, 'utf8');
+      let savedToDisk = false;
+
+      if (saveToServer) {
+        ensureBackupDirectory();
+        const safePath = resolveSafeSnapshotPath(filename);
+        if (safePath) {
+          fs.writeFileSync(safePath, dump.sql, 'utf-8');
+          savedToDisk = true;
+        }
+      }
+
+      return res.json({
+        success: true,
+        filename,
+        sizeBytes,
+        tableCount: dump.tableCount,
+        rowCount: dump.rowCount,
+        savedToDisk,
+        sqlContent: dump.sql,
+        snapshots: listBackupSnapshots(),
+        message: `Backup berhasil dibuat (${dump.tableCount} tabel, ${dump.rowCount} baris data).`,
+      });
+    } catch (err: any) {
+      return res.status(500).json({
+        success: false,
+        message: err?.message || 'Gagal mengekspor database MySQL.',
+      });
+    } finally {
+      try {
+        conn.release();
+      } catch {}
+    }
+  });
+
+  // GET /api/mysql/backup/snapshots/:filename - Unduh file snapshot tersimpan di server
+  app.get('/api/mysql/backup/snapshots/:filename', requireDbBackupAuth(['admin', 'supervisor']), (req, res) => {
+    const filename = String(req.params.filename || '');
+    const safePath = resolveSafeSnapshotPath(filename);
+    if (!safePath) {
+      return res.status(400).json({ success: false, message: 'Nama file backup tidak valid.' });
+    }
+    if (!fs.existsSync(safePath)) {
+      return res.status(404).json({ success: false, message: 'File snapshot backup tidak ditemukan di server.' });
+    }
+    res.setHeader('Content-Type', 'application/sql; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${path.basename(safePath)}"`);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    return res.sendFile(safePath);
+  });
+
+  // DELETE /api/mysql/backup/snapshots/:filename - Hapus snapshot backup dari server (admin only)
+  app.delete('/api/mysql/backup/snapshots/:filename', requireDbBackupAuth(['admin']), (req, res) => {
+    const filename = String(req.params.filename || '');
+    const safePath = resolveSafeSnapshotPath(filename);
+    if (!safePath) {
+      return res.status(400).json({ success: false, message: 'Nama file backup tidak valid.' });
+    }
+    if (!fs.existsSync(safePath)) {
+      return res.status(404).json({ success: false, message: 'File snapshot backup tidak ditemukan.' });
+    }
+    try {
+      fs.unlinkSync(safePath);
+      return res.json({
+        success: true,
+        message: `Snapshot ${filename} berhasil dihapus.`,
+        snapshots: listBackupSnapshots(),
+      });
+    } catch (err: any) {
+      return res.status(500).json({
+        success: false,
+        message: err?.message || 'Gagal menghapus file snapshot backup.',
+      });
+    }
+  });
+
+  // POST /api/mysql/restore - Restore database MySQL dari file .sql unggahan atau snapshot server (admin only)
+  app.post('/api/mysql/restore', requireDbBackupAuth(['admin']), async (req, res) => {
+    const startTime = Date.now();
+    const {
+      sqlContent: rawSqlContent,
+      snapshotFilename,
+      autoBackupBeforeRestore = true,
+      stopOnError = false,
+    } = req.body || {};
+
+    let sqlText = '';
+    let sourceLabel = 'upload';
+
+    if (typeof snapshotFilename === 'string' && snapshotFilename.trim()) {
+      const safePath = resolveSafeSnapshotPath(snapshotFilename.trim());
+      if (!safePath) {
+        return res.status(400).json({
+          success: false,
+          message: 'Nama file snapshot tidak valid.',
+        });
+      }
+      if (!fs.existsSync(safePath)) {
+        return res.status(404).json({
+          success: false,
+          message: 'File snapshot tidak ditemukan di server.',
+        });
+      }
+      const stat = fs.statSync(safePath);
+      if (stat.size > MAX_SQL_RESTORE_BYTES) {
+        return res.status(413).json({
+          success: false,
+          message: 'Ukuran file SQL melebihi batas maksimal 50 MB.',
+        });
+      }
+      sqlText = fs.readFileSync(safePath, 'utf-8');
+      sourceLabel = path.basename(safePath);
+    } else if (typeof rawSqlContent === 'string' && rawSqlContent.trim()) {
+      if (Buffer.byteLength(rawSqlContent, 'utf-8') > MAX_SQL_RESTORE_BYTES) {
+        return res.status(413).json({
+          success: false,
+          message: 'Ukuran file SQL melebihi batas maksimal 50 MB.',
+        });
+      }
+      sqlText = rawSqlContent;
+      sourceLabel = 'uploaded_file.sql';
+    } else {
+      return res.status(400).json({
+        success: false,
+        message: 'Harap pilih file .sql atau snapshot backup yang akan direstore.',
+      });
+    }
+
+    const preview = analyzeSqlContent(sqlText);
+    if (preview.statementCount === 0) {
+      return res.status(400).json({
+        success: false,
+        message: 'File SQL kosong atau tidak memiliki perintah SQL yang valid.',
+      });
+    }
+
+    if (preview.blockedStatements.length > 0) {
+      return res.status(400).json({
+        success: false,
+        message: `Restore dibatalkan demi keamanan: ${preview.blockedStatements.join(' ')}`,
+        blockedReasons: preview.blockedStatements,
+      });
+    }
+
+    const statements = splitSqlStatements(sqlText);
+    for (const stmt of statements) {
+      const check = validateSqlStatementSafety(stmt);
+      if (!check.safe) {
+        return res.status(400).json({
+          success: false,
+          message: `Restore dibatalkan demi keamanan: ${check.reason}`,
+        });
+      }
+    }
+
+    const real = await getRealMySqlConnection();
+    if (!real.ok) {
+      return res.status(503).json({
+        success: false,
+        connected: false,
+        message: `Database MySQL sedang offline sehingga restore tidak dapat dijalankan (${real.error}).`,
+      });
+    }
+
+    const conn = real.connection;
+    let safetyBackupFile: string | null = null;
+    let executedStatements = 0;
+    let failedStatements = 0;
+    const errors: Array<{ index: number; statement: string; error: string }> = [];
+
+    try {
+      // 1. Auto safety backup sebelum overwrite
+      if (autoBackupBeforeRestore) {
+        try {
+          const [showRows]: any = await conn.query('SHOW FULL TABLES WHERE Table_type = "BASE TABLE"');
+          const existingTables: string[] = (showRows || [])
+            .map((r: any) => String(Object.values(r)[0] || ''))
+            .filter(Boolean);
+          if (existingTables.length > 0) {
+            const safetyDump = await generateMySqlSqlDump(conn, {
+              databaseName: real.config.database,
+              tables: existingTables,
+              includeSchema: true,
+              includeData: true,
+              addDropTable: true,
+            });
+            const safeName = generateSafeBackupFilename('prerestore');
+            ensureBackupDirectory();
+            const safePath = resolveSafeSnapshotPath(safeName);
+            if (safePath) {
+              fs.writeFileSync(safePath, safetyDump.sql, 'utf-8');
+              safetyBackupFile = safeName;
+            }
+          }
+        } catch (backupErr: any) {
+          console.warn('[MySQL Restore] Safety backup warning:', backupErr?.message || backupErr);
+        }
+      }
+
+      // 2. Jalankan statement restore dengan FOREIGN_KEY_CHECKS = 0 (selalu dipulihkan di finally)
+      await conn.query('SET NAMES utf8mb4');
+      await conn.query('SET FOREIGN_KEY_CHECKS = 0');
+
+      for (let i = 0; i < statements.length; i++) {
+        const stmt = statements[i];
+        if (!stmt || stmt.trim().length === 0) continue;
+        try {
+          await conn.query(stmt);
+          executedStatements++;
+        } catch (stmtErr: any) {
+          failedStatements++;
+          if (errors.length < 25) {
+            errors.push({
+              index: i + 1,
+              statement: stmt.slice(0, 140),
+              error: stmtErr?.message || 'Query gagal dieksekusi',
+            });
+          }
+          if (stopOnError) {
+            break;
+          }
+        }
+      }
+
+      const durationMs = Date.now() - startTime;
+      const isOk = failedStatements === 0;
+
+      return res.json({
+        success: isOk,
+        partialSuccess: executedStatements > 0 && failedStatements > 0,
+        source: sourceLabel,
+        totalStatements: statements.length,
+        executedStatements,
+        failedStatements,
+        errors,
+        safetyBackupFile,
+        durationMs,
+        snapshots: listBackupSnapshots(),
+        message: isOk
+          ? `Restore berhasil! ${executedStatements} perintah SQL selesai dijalankan dalam ${(durationMs / 1000).toFixed(2)} detik.`
+          : `Restore selesai dengan catatan: ${executedStatements} berhasil, ${failedStatements} gagal.`,
+      });
+    } catch (err: any) {
+      return res.status(500).json({
+        success: false,
+        executedStatements,
+        failedStatements,
+        errors,
+        safetyBackupFile,
+        durationMs: Date.now() - startTime,
+        message: err?.message || 'Terjadi kesalahan fatal saat menjalankan restore MySQL.',
+      });
+    } finally {
+      try {
+        await conn.query('SET FOREIGN_KEY_CHECKS = 1');
+      } catch {}
+      try {
+        conn.release();
+      } catch {}
+    }
+  });
+
   // GET /api/mysql/categories - Ambil daftar kategori dari MySQL
   app.get('/api/mysql/categories', async (req, res) => {
     try {
@@ -5502,11 +6055,25 @@ async function startServer() {
         lastLogin: nowStr,
       };
 
+      const validRoles = ['admin', 'supervisor', 'kasir', 'gudang'] as const;
+      const rawRole = String(userPayload.role || 'kasir').toLowerCase();
+      const normalizedRole: AdminSessionPayload['role'] = (validRoles as readonly string[]).includes(rawRole)
+        ? (rawRole as AdminSessionPayload['role'])
+        : 'kasir';
+
+      const sessionToken = createAdminSessionToken({
+        username: String(userPayload.username || ''),
+        role: normalizedRole,
+        name: String(userPayload.name || userPayload.username || ''),
+        tenantSlug,
+      });
+
       return res.json({
         success: true,
         source,
         message: 'Autentikasi berhasil.',
         user: userPayload,
+        token: sessionToken,
       });
     } catch (err: any) {
       return res.status(500).json({ success: false, message: err.message || 'Gagal memverifikasi login.' });

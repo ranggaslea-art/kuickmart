@@ -138,6 +138,31 @@ export async function executeRealMySqlQuery<T = any>(
 }
 
 /**
+ * Ambil koneksi MySQL asli (tanpa fallback mock) untuk operasi Backup & Restore yang presisi.
+ */
+export async function getRealMySqlConnection(): Promise<
+  | { ok: true; connection: any; config: MySqlConfig; error?: undefined }
+  | { ok: false; connection?: undefined; error: string; config: MySqlConfig }
+> {
+  const config = getMySqlConfig();
+  try {
+    getMySqlPool();
+    if (!rawRealPool || typeof (rawRealPool as any).getConnection !== 'function') {
+      return { ok: false, error: 'Pool MySQL belum tersedia atau gagal diinisialisasi.', config };
+    }
+    const connection = await (rawRealPool as any).getConnection();
+    await connection.ping();
+    return { ok: true, connection, config };
+  } catch (err: any) {
+    return {
+      ok: false,
+      error: err?.message || 'Tidak dapat terhubung ke server MySQL.',
+      config,
+    };
+  }
+}
+
+/**
  * Uji koneksi ke database MySQL / MariaDB
  */
 export async function testMySqlConnection(): Promise<{
