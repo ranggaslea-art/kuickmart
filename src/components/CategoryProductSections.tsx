@@ -72,45 +72,45 @@ function formatCategoryTitle(raw: string): string {
 function renderCategoryIcon(iconName: string) {
   switch (iconName) {
     case 'Zap':
-      return <Zap className="w-4 h-4 text-red-600" />;
+      return <Zap className="w-4 h-4 text-amber-500" />;
     case 'Wheat':
       return <Wheat className="w-4 h-4 text-amber-600" />;
     case 'Coffee':
-      return <Coffee className="w-4 h-4 text-blue-600" />;
+      return <Coffee className="w-4 h-4 text-[#1D4ED8]" />;
     case 'Cookie':
-      return <Cookie className="w-4 h-4 text-orange-600" />;
+      return <Cookie className="w-4 h-4 text-orange-500" />;
     case 'Apple':
       return <Apple className="w-4 h-4 text-emerald-600" />;
     case 'Sparkles':
-      return <Sparkles className="w-4 h-4 text-pink-600" />;
+      return <Sparkles className="w-4 h-4 text-pink-500" />;
     case 'Home':
-      return <Home className="w-4 h-4 text-indigo-600" />;
+      return <Home className="w-4 h-4 text-indigo-500" />;
     case 'Baby':
-      return <Baby className="w-4 h-4 text-purple-600" />;
+      return <Baby className="w-4 h-4 text-purple-500" />;
     case 'Cigarette':
-      return <Cigarette className="w-4 h-4 text-stone-600" />;
+      return <Cigarette className="w-4 h-4 text-slate-500" />;
     case 'Pill':
       return <Pill className="w-4 h-4 text-teal-600" />;
     case 'Utensils':
       return <Utensils className="w-4 h-4 text-amber-600" />;
     case 'ShoppingBag':
-      return <ShoppingBag className="w-4 h-4 text-emerald-600" />;
+      return <ShoppingBag className="w-4 h-4 text-[#1D4ED8]" />;
     case 'Truck':
-      return <Truck className="w-4 h-4 text-blue-600" />;
+      return <Truck className="w-4 h-4 text-[#2563EB]" />;
     case 'Gift':
-      return <Gift className="w-4 h-4 text-pink-600" />;
+      return <Gift className="w-4 h-4 text-rose-500" />;
     case 'ShieldCheck':
       return <ShieldCheck className="w-4 h-4 text-teal-600" />;
     case 'Flame':
-      return <Flame className="w-4 h-4 text-rose-600" />;
+      return <Flame className="w-4 h-4 text-rose-500" />;
     case 'Heart':
-      return <Heart className="w-4 h-4 text-rose-600" />;
+      return <Heart className="w-4 h-4 text-rose-500" />;
     case 'Star':
-      return <Star className="w-4 h-4 text-amber-600" />;
+      return <Star className="w-4 h-4 text-amber-500" />;
     case 'Tag':
-      return <Tag className="w-4 h-4 text-blue-600" />;
+      return <Tag className="w-4 h-4 text-[#1D4ED8]" />;
     default:
-      return <Store className="w-4 h-4 text-blue-600" />;
+      return <Store className="w-4 h-4 text-[#1D4ED8]" />;
   }
 }
 
@@ -131,7 +131,6 @@ export const CategoryProductSections: React.FC<CategoryProductSectionsProps> = (
     const groups: CategoryGroup[] = [];
     const assignedProductIds = new Set<string>();
 
-    // 1. Kelompukkan berdasarkan daftar kategori resmi toko (mengikuti urutan CategoryBar)
     (categories || []).forEach((cat) => {
       if (!cat || !cat.slug || cat.slug === 'all' || cat.slug === 'jsm-promo') return;
 
@@ -161,7 +160,6 @@ export const CategoryProductSections: React.FC<CategoryProductSectionsProps> = (
       }
     });
 
-    // 2. Jika masih ada produk dengan kategori baru (misal hasil import Excel), kelompokkan per kategori
     const extraBucket = new Map<string, Product[]>();
     products.forEach((p) => {
       if (!p || assignedProductIds.has(p.id)) return;
@@ -207,19 +205,19 @@ export const CategoryProductSections: React.FC<CategoryProductSectionsProps> = (
           <section
             key={group.slug}
             aria-label={`Kategori ${group.name}`}
-            className="bg-white rounded-2xl border border-stone-200 shadow-2xs p-3.5 sm:p-5"
+            className="bg-white rounded-3xl border border-blue-100/90 shadow-xs p-4 sm:p-5"
           >
-            {/* Header Kategori (Gaya KlikIndomaret / Shopee) */}
-            <div className="flex items-center justify-between gap-3 pb-3 mb-3.5 border-b border-stone-100">
+            {/* Header Kategori */}
+            <div className="flex items-center justify-between gap-3 pb-3.5 mb-4 border-b border-blue-50">
               <div className="flex items-center gap-2.5 min-w-0">
-                <div className="w-8 h-8 rounded-xl bg-blue-50 border border-blue-100 flex items-center justify-center shrink-0">
+                <div className="w-9 h-9 rounded-xl bg-[#EEF4FC] border border-blue-100 flex items-center justify-center shrink-0">
                   {renderCategoryIcon(group.icon)}
                 </div>
                 <div className="flex items-baseline gap-2 min-w-0">
-                  <h4 className="text-sm sm:text-base font-extrabold text-stone-900 tracking-tight truncate">
+                  <h4 className="text-sm sm:text-base font-extrabold text-[#0F172A] tracking-tight truncate">
                     {group.name}
                   </h4>
-                  <span className="text-xs text-stone-500 font-medium whitespace-nowrap shrink-0 tabular-nums">
+                  <span className="text-xs text-slate-400 font-medium whitespace-nowrap shrink-0 tabular-nums">
                     · {group.products.length} produk
                   </span>
                 </div>
@@ -230,7 +228,7 @@ export const CategoryProductSections: React.FC<CategoryProductSectionsProps> = (
                   <button
                     type="button"
                     onClick={() => scrollShelf(group.slug, 'left')}
-                    className="w-7 h-7 rounded-lg border border-stone-200 bg-stone-50 hover:bg-stone-100 text-stone-700 flex items-center justify-center transition-colors cursor-pointer"
+                    className="w-8 h-8 rounded-full border border-blue-100 bg-[#F4F8FD] hover:bg-blue-100 text-slate-700 hover:text-[#1D4ED8] flex items-center justify-center transition-colors cursor-pointer"
                     aria-label={`Geser kiri ${group.name}`}
                     title="Geser ke kiri"
                   >
@@ -239,7 +237,7 @@ export const CategoryProductSections: React.FC<CategoryProductSectionsProps> = (
                   <button
                     type="button"
                     onClick={() => scrollShelf(group.slug, 'right')}
-                    className="w-7 h-7 rounded-lg border border-stone-200 bg-stone-50 hover:bg-stone-100 text-stone-700 flex items-center justify-center transition-colors cursor-pointer"
+                    className="w-8 h-8 rounded-full border border-blue-100 bg-[#F4F8FD] hover:bg-blue-100 text-slate-700 hover:text-[#1D4ED8] flex items-center justify-center transition-colors cursor-pointer"
                     aria-label={`Geser kanan ${group.name}`}
                     title="Geser ke kanan"
                   >
@@ -250,10 +248,10 @@ export const CategoryProductSections: React.FC<CategoryProductSectionsProps> = (
                 <button
                   type="button"
                   onClick={() => onSelectCategory(group.slug)}
-                  className="px-3 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 font-bold text-xs flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  className="px-3.5 py-1.5 rounded-full bg-[#EEF4FC] hover:bg-[#1D4ED8] text-[#1D4ED8] hover:text-white font-bold text-xs flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <span>Lihat Semua</span>
-                  <ChevronRight className="w-3.5 h-3.5" />
+                  <ArrowRight className="w-3.5 h-3.5" />
                 </button>
               </div>
             </div>
@@ -272,7 +270,7 @@ export const CategoryProductSections: React.FC<CategoryProductSectionsProps> = (
                 return (
                   <div
                     key={product.id}
-                    className="w-[164px] xs:w-[178px] sm:w-[198px] lg:w-[214px] shrink-0 snap-start flex [&>*]:w-full"
+                    className="w-[168px] xs:w-[182px] sm:w-[205px] lg:w-[224px] shrink-0 snap-start flex [&>*]:w-full"
                   >
                     <ProductCard
                       product={product}
@@ -289,14 +287,14 @@ export const CategoryProductSections: React.FC<CategoryProductSectionsProps> = (
                 <button
                   type="button"
                   onClick={() => onSelectCategory(group.slug)}
-                  className="w-[140px] sm:w-[160px] shrink-0 snap-start rounded-2xl border border-dashed border-blue-200 bg-blue-50/40 hover:bg-blue-50 text-blue-700 flex flex-col items-center justify-center gap-2 p-4 text-center transition-colors cursor-pointer"
+                  className="w-[150px] sm:w-[170px] shrink-0 snap-start rounded-2xl border border-dashed border-blue-200 bg-[#F4F8FD] hover:bg-blue-50 text-[#1D4ED8] flex flex-col items-center justify-center gap-2 p-4 text-center transition-colors cursor-pointer"
                 >
-                  <div className="w-10 h-10 rounded-full bg-blue-100 flex items-center justify-center">
-                    <ArrowRight className="w-5 h-5 text-blue-700" />
+                  <div className="w-10 h-10 rounded-full bg-white border border-blue-100 flex items-center justify-center shadow-xs">
+                    <ArrowRight className="w-5 h-5 text-[#1D4ED8]" />
                   </div>
                   <div className="space-y-0.5">
                     <div className="text-xs font-extrabold">Lihat Semua</div>
-                    <div className="text-[11px] text-blue-600 font-medium tabular-nums">
+                    <div className="text-[11px] text-slate-500 font-medium tabular-nums">
                       {group.products.length} item {group.name}
                     </div>
                   </div>

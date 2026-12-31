@@ -15,6 +15,11 @@ import {
 import {
   CategoryProductSections
 } from './components/CategoryProductSections';
+import {
+  DualPromoBanners,
+  TrustedBrandsStrip,
+  CustomerReviewsAndNewsletter,
+} from './components/LandingPromoSections';
 import { 
   ProductDetailModal 
 } from './components/ProductDetailModal';
@@ -186,7 +191,8 @@ import {
   MessageSquare,
   X,
   LayoutGrid,
-  ChevronLeft
+  ChevronLeft,
+  ArrowRight
 } from 'lucide-react';
 import { formatRupiah } from './utils/formatters';
 import { formatImageUrl, getProductFallbackImage } from './utils/imageHelper';
@@ -2592,8 +2598,17 @@ export default function App() {
     }, 60);
   };
 
+  const trendingProducts = useMemo(() => {
+    if (!products || products.length === 0) return [];
+    return [...products]
+      .sort((a, b) => (b.soldCount || 0) - (a.soldCount || 0) || (b.rating || 0) - (a.rating || 0))
+      .slice(0, 5);
+  }, [products]);
+
+  const isHomeLanding = selectedCategory === 'all' && !searchQuery.trim() && !activeTagFilter;
+
   return (
-    <div className="min-h-screen w-full min-w-full flex-1 bg-[#F8F9FA] text-[#1E2022] flex flex-col font-sans selection:bg-blue-100 selection:text-blue-900 overflow-x-hidden">
+    <div className="min-h-screen w-full min-w-full flex-1 bg-[#F4F8FD] text-[#0F172A] flex flex-col font-sans selection:bg-blue-100 selection:text-blue-900 overflow-x-hidden">
       {/* NOTIFIKASI SUBDOMAIN DINONAKTIFKAN */}
       {currentTenant && currentTenant.isActive === false && !isDefaultStore(currentTenant.storeSlug) && (
         <div className="bg-rose-700 text-white px-4 py-3 shadow-md sticky top-0 z-50 border-b border-rose-900">
@@ -2687,6 +2702,17 @@ export default function App() {
           }
         }}
         isLiveActive={isLiveActive}
+        categories={storefrontCategories}
+        selectedCategory={selectedCategory}
+        onSelectCategory={(slug) => {
+          setSelectedCategory(slug);
+          setActiveTagFilter(null);
+          setSearchQuery('');
+          setTimeout(() => {
+            const el = document.getElementById('product-catalog-section');
+            if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          }, 60);
+        }}
       />
 
       {/* Main View Container */}
@@ -2769,7 +2795,7 @@ export default function App() {
             }}
           />
 
-          {/* Quick Category Bar */}
+          {/* Quick Category Bar (Belanja per Kategori) */}
           <CategoryBar
             categories={storefrontCategories}
             selectedCategory={selectedCategory}
@@ -2783,28 +2809,98 @@ export default function App() {
               }, 60);
             }}
             productCountByCategory={productCountByCategory}
+            products={products}
           />
 
+          {/* Produk Terlaris (Trending Products - 5 Column Row) */}
+          {isHomeLanding && trendingProducts.length > 0 && (
+            <section className="w-full px-3 sm:px-6 lg:px-8 py-4">
+              <div className="max-w-[1400px] mx-auto">
+                <div className="flex items-end justify-between gap-3 mb-4">
+                  <div>
+                    <h2 className="text-xl sm:text-2xl font-extrabold text-[#0F172A] tracking-tight flex items-center gap-2">
+                      <Flame className="w-5 h-5 text-rose-500 fill-rose-500 shrink-0" />
+                      <span>
+                        Produk <span className="text-[#1D4ED8]">Terlaris</span>
+                      </span>
+                    </h2>
+                    <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
+                      Pilihan favorit pelanggan minggu ini
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCatalogViewMode('grid');
+                      const el = document.getElementById('product-catalog-section');
+                      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                    }}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-white hover:bg-blue-50 border border-blue-200/80 text-xs font-bold text-[#0F172A] hover:text-[#1D4ED8] transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-xs"
+                  >
+                    <span>Lihat Semua</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-4">
+                  {trendingProducts.map((product) => {
+                    const inCart = cartItems.find((item) => item.product.id === product.id);
+                    const qty = inCart ? inCart.quantity : 0;
+                    return (
+                      <ProductCard
+                        key={`trending-${product.id}`}
+                        product={product}
+                        quantityInCart={qty}
+                        onAddToCart={(p, q = 1, n, opt) => handleAddToCart(p, q, n, opt)}
+                        onUpdateQuantity={handleUpdateQuantity}
+                        onOpenDetail={(p) => setSelectedProductDetail(p)}
+                      />
+                    );
+                  })}
+                </div>
+              </div>
+            </section>
+          )}
+
+          {/* Dual Promo Banners (Flash Sale + Member Rewards) */}
+          {isHomeLanding && (
+            <DualPromoBanners
+              storePromos={storePromos}
+              onNavigatePromo={handleNavigatePromo}
+              onSelectCategory={(slug) => {
+                setSelectedCategory(slug);
+                setActiveTagFilter(null);
+                setSearchQuery('');
+                setTimeout(() => {
+                  const el = document.getElementById('product-catalog-section');
+                  if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                }, 60);
+              }}
+              onOpenMemberModal={() => setIsMemberModalOpen(true)}
+            />
+          )}
+
           {/* Tag Filters & Sort Section */}
-          <div className="w-full min-w-full px-3 sm:px-6 lg:px-8 py-2">
-            <div className="flex flex-wrap items-center justify-between gap-3 bg-white p-3 rounded-2xl border border-stone-200 shadow-2xs">
-              {/* Quick Tag Pills */}
+          <div className="w-full px-3 sm:px-6 lg:px-8 py-2">
+            <div className="max-w-[1400px] mx-auto flex flex-wrap items-center justify-between gap-3 bg-white p-3 rounded-2xl border border-blue-100/90 shadow-xs">
+              {/* Quick Tag Filters */}
               <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0 scrollbar-none">
                 <button
                   onClick={() => setActiveTagFilter(null)}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
+                  className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${
                     activeTagFilter === null
-                      ? 'bg-stone-900 text-white'
-                      : 'bg-stone-100 text-stone-600 hover:bg-stone-200'
+                      ? 'bg-[#1D4ED8] text-white shadow-xs'
+                      : 'bg-[#F4F8FD] text-slate-600 hover:bg-blue-50 hover:text-[#1D4ED8]'
                   }`}
                 >
                   Semua Promo
                 </button>
                 <button
                   onClick={() => setActiveTagFilter(activeTagFilter === 'Flash Sale' ? null : 'Flash Sale')}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 transition-all ${
+                  className={`px-3.5 py-1.5 rounded-full text-xs font-bold flex items-center gap-1 transition-all whitespace-nowrap cursor-pointer ${
                     activeTagFilter === 'Flash Sale'
-                      ? 'bg-amber-500 text-amber-950'
+                      ? 'bg-amber-400 text-slate-950'
                       : 'bg-amber-50 text-amber-900 hover:bg-amber-100 border border-amber-200'
                   }`}
                 >
@@ -2813,7 +2909,7 @@ export default function App() {
                 </button>
                 <button
                   onClick={() => setActiveTagFilter(activeTagFilter === 'Beli 1 Gratis 1' ? null : 'Beli 1 Gratis 1')}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
+                  className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${
                     activeTagFilter === 'Beli 1 Gratis 1'
                       ? 'bg-emerald-600 text-white'
                       : 'bg-emerald-50 text-emerald-800 hover:bg-emerald-100 border border-emerald-200'
@@ -2823,7 +2919,7 @@ export default function App() {
                 </button>
                 <button
                   onClick={() => setActiveTagFilter(activeTagFilter === 'Fresh' ? null : 'Fresh')}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
+                  className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${
                     activeTagFilter === 'Fresh'
                       ? 'bg-teal-600 text-white'
                       : 'bg-teal-50 text-teal-800 hover:bg-teal-100 border border-teal-200'
@@ -2833,10 +2929,10 @@ export default function App() {
                 </button>
                 <button
                   onClick={() => setActiveTagFilter(activeTagFilter === 'Diskon' ? null : 'Diskon')}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
+                  className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${
                     activeTagFilter === 'Diskon'
-                      ? 'bg-red-600 text-white'
-                      : 'bg-red-50 text-red-700 hover:bg-red-100 border border-red-200'
+                      ? 'bg-rose-500 text-white'
+                      : 'bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200'
                   }`}
                 >
                   Diskon Spesial
@@ -2844,13 +2940,13 @@ export default function App() {
               </div>
 
               {/* Sort Selector */}
-              <div className="flex items-center gap-2 text-xs text-stone-600">
-                <SlidersHorizontal className="w-3.5 h-3.5 text-stone-400" />
+              <div className="flex items-center gap-2 text-xs text-slate-600">
+                <SlidersHorizontal className="w-3.5 h-3.5 text-[#1D4ED8]" />
                 <span className="font-semibold hidden sm:inline">Urutkan:</span>
                 <select
                   value={sortBy}
                   onChange={(e: any) => setSortBy(e.target.value)}
-                  className="bg-stone-50 border border-stone-200 rounded-xl px-2.5 py-1.5 font-semibold text-stone-800 focus:outline-hidden text-xs cursor-pointer"
+                  className="bg-[#F4F8FD] border border-blue-100 rounded-full px-3 py-1.5 font-semibold text-slate-800 focus:outline-hidden text-xs cursor-pointer"
                 >
                   <option value="popular">Paling Populer & Terlaris</option>
                   <option value="discount">Diskon Tertinggi</option>
@@ -2863,10 +2959,10 @@ export default function App() {
 
           {/* Active Orders Quick Alert (if any active of THIS visitor) */}
           {myActiveOrders.length > 0 && (
-            <div className="w-full min-w-full px-3 sm:px-6 lg:px-8 mt-2">
-              <div 
+            <div className="w-full px-3 sm:px-6 lg:px-8 mt-2">
+              <div
                 onClick={() => setTrackedOrder(myActiveOrders[0])}
-                className="bg-gradient-to-r from-blue-700 to-indigo-700 text-white p-3.5 rounded-2xl flex items-center justify-between shadow-md cursor-pointer hover:opacity-95 transition-all"
+                className="max-w-[1400px] mx-auto bg-gradient-to-r from-[#1D4ED8] to-[#2563EB] text-white p-3.5 rounded-2xl flex items-center justify-between shadow-md cursor-pointer hover:opacity-95 transition-all"
               >
                 <div className="flex items-center gap-3">
                   <div className="w-9 h-9 rounded-xl bg-white/20 flex items-center justify-center animate-pulse">
@@ -2875,7 +2971,7 @@ export default function App() {
                   <div>
                     <div className="text-xs font-black uppercase tracking-wider flex items-center gap-1.5">
                       <span>Pesanan Aktif ({myActiveOrders[0].orderNumber})</span>
-                      <span className="bg-amber-400 text-amber-950 text-[9px] px-1.5 py-0.2 rounded font-extrabold">
+                      <span className="bg-amber-400 text-slate-950 text-[9px] px-1.5 py-0.2 rounded font-extrabold">
                         {myActiveOrders[0].deliveryType === 'delivery'
                           ? 'Sedang Diantar'
                           : myActiveOrders[0].deliveryType === 'expedition'
@@ -2888,7 +2984,7 @@ export default function App() {
                     </p>
                   </div>
                 </div>
-                <button className="bg-white text-blue-900 text-xs font-bold px-3 py-1.5 rounded-xl shadow-2xs">
+                <button className="bg-white text-[#1D4ED8] text-xs font-bold px-3.5 py-1.5 rounded-full shadow-xs whitespace-nowrap">
                   Lacak Sekarang
                 </button>
               </div>
@@ -2896,7 +2992,8 @@ export default function App() {
           )}
 
           {/* Product Catalog Section */}
-          <div id="product-catalog-section" className="w-full min-w-full px-3 sm:px-6 lg:px-8 py-5 scroll-mt-20">
+          <div id="product-catalog-section" className="w-full px-3 sm:px-6 lg:px-8 py-5 scroll-mt-24">
+            <div className="max-w-[1400px] mx-auto">
             <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
               <div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -3062,7 +3159,26 @@ export default function App() {
                 })}
               </div>
             )}
+            </div>
           </div>
+
+          {/* Trusted Brands Strip & Customer Testimonials + Newsletter */}
+          <TrustedBrandsStrip
+            brands={brands}
+            onSelectBrand={(brandName) => {
+              setSearchQuery(brandName);
+              setSelectedCategory('all');
+              setActiveTagFilter(null);
+              setTimeout(() => {
+                const el = document.getElementById('product-catalog-section');
+                if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+              }, 60);
+            }}
+          />
+
+          <CustomerReviewsAndNewsletter
+            storeName={brandConfig.footerBrandName || `${brandConfig.brandNamePart1 || 'lapakoke'}${brandConfig.brandNamePart2 || '.com'}`}
+          />
 
           {/* Real-Time Visitor Counter & Origin Stats Widget (Di Bawah Halaman Indeks, Ukuran 1/4) */}
           <VisitorCounterWidget 
@@ -3095,9 +3211,9 @@ export default function App() {
         </main>
       )}
 
-      {/* Footer */}
-      <footer className="w-full min-w-full border-t border-stone-200 bg-white py-8 px-3 sm:px-6 lg:px-8 text-stone-600 mt-12">
-        <div className="w-full grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-6 text-xs">
+      {/* Footer (Soft Ice-Blue Marketplace Footer) */}
+      <footer className="w-full min-w-full border-t border-blue-200/80 bg-[#EAF2FD] py-10 px-3 sm:px-6 lg:px-8 text-slate-600 mt-8">
+        <div className="max-w-[1400px] mx-auto grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-6 text-xs">
           {/* Brand Info Col */}
           <div>
             <div className="flex items-center gap-2 mb-2 font-black text-blue-900 text-base">
@@ -3225,7 +3341,7 @@ export default function App() {
         </div>
 
         {/* Footer Bottom Bar */}
-        <div className="w-full mt-6 pt-4 border-t border-stone-100 flex flex-col sm:flex-row items-center justify-between text-[11px] text-stone-400">
+        <div className="max-w-[1400px] mx-auto mt-8 pt-4 border-t border-blue-200/70 flex flex-col sm:flex-row items-center justify-between text-[11px] text-slate-500">
           <div>{brandConfig.copyrightText || '© 2026 lapakoke.com. All rights reserved.'}</div>
           <div className="flex items-center gap-4 mt-2 sm:mt-0 flex-wrap justify-center sm:justify-end">
             <button
