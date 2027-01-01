@@ -75,9 +75,9 @@ export const DualPromoBanners: React.FC<DualPromoBannersProps> = ({
   };
 
   return (
-    <section className="w-full px-3 sm:px-6 lg:px-8 py-4">
-      <div className="max-w-[1400px] mx-auto grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-5 items-stretch">
-        {/* Left Promo Banner - Vibrant Blue Gift */}
+    <section className="w-full px-3 sm:px-6 lg:px-8 py-3">
+      <div className="max-w-[700px] w-full mx-auto grid grid-cols-1 md:grid-cols-2 gap-3 items-stretch">
+        {/* Left Promo Banner - Vibrant Blue Gift (50% horizontal & 50% vertical) */}
         <div
           onClick={handleFlashClick}
           role="button"
@@ -85,7 +85,7 @@ export const DualPromoBanners: React.FC<DualPromoBannersProps> = ({
           onKeyDown={(e) => {
             if (e.key === 'Enter' || e.key === ' ') handleFlashClick();
           }}
-          className="relative overflow-hidden rounded-3xl min-h-[190px] sm:min-h-[210px] bg-gradient-to-r from-[#2563EB] via-[#1D4ED8] to-[#1E40AF] text-white shadow-sm hover:shadow-xl hover:shadow-blue-900/15 transition-all duration-200 cursor-pointer group flex items-center"
+          className="relative overflow-hidden rounded-2xl min-h-[95px] sm:min-h-[105px] bg-gradient-to-r from-[#2563EB] via-[#1D4ED8] to-[#1E40AF] text-white shadow-sm hover:shadow-lg hover:shadow-blue-900/15 transition-all duration-200 cursor-pointer group flex items-center"
         >
           <img
             src={promoGiftBlueImg}
@@ -95,36 +95,36 @@ export const DualPromoBanners: React.FC<DualPromoBannersProps> = ({
           />
           <div className="absolute inset-0 bg-gradient-to-r from-[#0284C7]/95 via-[#1D4ED8]/80 to-transparent pointer-events-none" />
 
-          <div className="relative z-10 p-6 sm:p-8 max-w-[66%] space-y-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1 text-xs font-semibold text-blue-100">
-                <Flame className="w-3.5 h-3.5 text-amber-300" />
-                {activeFlashSale?.title || 'Promo Hemat Spesial!'}
+          <div className="relative z-10 px-3.5 py-2.5 max-w-[78%] space-y-1">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-blue-100 leading-tight">
+                <Flame className="w-3 h-3 text-amber-300 shrink-0" />
+                <span className="truncate max-w-[130px]">{activeFlashSale?.title || 'Promo Hemat!'}</span>
               </span>
-              <span className="inline-flex items-center gap-1 text-[11px] font-mono font-bold tabular-nums bg-white/15 px-2 py-0.5 rounded-md text-white">
-                <Timer className="w-3 h-3 text-amber-200" />
+              <span className="inline-flex items-center gap-0.5 text-[9px] font-mono font-bold tabular-nums bg-white/15 px-1.5 py-0.5 rounded text-white">
+                <Timer className="w-2.5 h-2.5 text-amber-200" />
                 {String(timeLeft.hours).padStart(2, '0')}:{String(timeLeft.minutes).padStart(2, '0')}:{String(timeLeft.seconds).padStart(2, '0')}
               </span>
             </div>
 
-            <h3 className="text-2xl sm:text-3xl font-extrabold tracking-tight leading-tight text-amber-300 drop-shadow-xs">
+            <h3 className="text-sm sm:text-base font-extrabold tracking-tight leading-tight text-amber-300 drop-shadow-xs">
               Diskon s.d. 40%
             </h3>
 
-            <p className="text-xs sm:text-sm text-white/90 font-medium line-clamp-2">
-              {activeFlashSale?.subtitle || 'Berlaku untuk produk pilihan kebutuhan harian & sembako hari ini.'}
+            <p className="text-[10px] text-white/90 font-medium line-clamp-1">
+              {activeFlashSale?.subtitle || 'Produk pilihan harian & sembako hari ini.'}
             </p>
 
-            <div className="pt-2">
-              <span className="inline-flex items-center gap-1.5 bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs px-4 py-2 rounded-full shadow-xs transition-all whitespace-nowrap">
+            <div className="pt-0.5">
+              <span className="inline-flex items-center gap-1 bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-[10px] px-2.5 py-1 rounded-full shadow-xs transition-all whitespace-nowrap">
                 <span>{activeFlashSale?.ctaText || 'Belanja Sekarang'}</span>
-                <ArrowRight className="w-3.5 h-3.5" />
+                <ArrowRight className="w-2.5 h-2.5" />
               </span>
             </div>
           </div>
         </div>
 
-        {/* Right Promo Banner - Royal Indigo Daily Essentials & Member Rewards */}
+        {/* Right Promo Banner - Royal Indigo Daily Essentials & Member Rewards (50% horizontal & 50% vertical) */}
         <div
           onClick={handlePerkClick}
           role="button"
@@ -132,7 +132,7 @@ export const DualPromoBanners: React.FC<DualPromoBannersProps> = ({
           onKeyDown={(e) => {
             if (e.key === 'Enter' || e.key === ' ') handlePerkClick();
           }}
-          className="relative overflow-hidden rounded-3xl min-h-[190px] sm:min-h-[210px] bg-gradient-to-r from-[#3730A3] via-[#4338CA] to-[#4F46E5] text-white shadow-sm hover:shadow-xl hover:shadow-indigo-900/15 transition-all duration-200 cursor-pointer group flex items-center"
+          className="relative overflow-hidden rounded-2xl min-h-[95px] sm:min-h-[105px] bg-gradient-to-r from-[#3730A3] via-[#4338CA] to-[#4F46E5] text-white shadow-sm hover:shadow-lg hover:shadow-indigo-900/15 transition-all duration-200 cursor-pointer group flex items-center"
         >
           <img
             src={promoDailyEssentialsImg}
@@ -142,24 +142,24 @@ export const DualPromoBanners: React.FC<DualPromoBannersProps> = ({
           />
           <div className="absolute inset-0 bg-gradient-to-r from-[#312E81]/95 via-[#3730A3]/75 to-transparent pointer-events-none" />
 
-          <div className="relative z-10 p-6 sm:p-8 max-w-[66%] space-y-2">
-            <span className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-200">
-              <Sparkles className="w-3.5 h-3.5 text-amber-300" />
+          <div className="relative z-10 px-3.5 py-2.5 max-w-[78%] space-y-1">
+            <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-indigo-200 leading-tight">
+              <Sparkles className="w-3 h-3 text-amber-300 shrink-0" />
               {activePerkCard?.badgeText ? `Member ${activePerkCard.badgeText}` : 'Spesial Member'}
             </span>
 
-            <h3 className="text-2xl sm:text-3xl font-extrabold tracking-tight leading-tight text-white">
+            <h3 className="text-sm sm:text-base font-extrabold tracking-tight leading-tight text-white">
               {activePerkCard?.title || 'Poin & Hadiah'}
             </h3>
 
-            <p className="text-xs sm:text-sm text-indigo-100/95 font-medium line-clamp-2">
-              {activePerkCard?.subtitle || 'Kumpulkan poin setiap belanja & tukarkan dengan potongan harga langsung.'}
+            <p className="text-[10px] text-indigo-100/95 font-medium line-clamp-1">
+              {activePerkCard?.subtitle || 'Kumpulkan poin & tukar potongan harga.'}
             </p>
 
-            <div className="pt-2">
-              <span className="inline-flex items-center gap-1.5 bg-white hover:bg-indigo-50 text-indigo-900 font-bold text-xs px-4 py-2 rounded-full shadow-xs transition-all whitespace-nowrap">
+            <div className="pt-0.5">
+              <span className="inline-flex items-center gap-1 bg-white hover:bg-indigo-50 text-indigo-900 font-bold text-[10px] px-2.5 py-1 rounded-full shadow-xs transition-all whitespace-nowrap">
                 <span>Lihat Sekarang</span>
-                <ArrowRight className="w-3.5 h-3.5" />
+                <ArrowRight className="w-2.5 h-2.5" />
               </span>
             </div>
           </div>
