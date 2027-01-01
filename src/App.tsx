@@ -2783,6 +2783,7 @@ export default function App() {
             }}
             onOpenMemberModal={() => setIsMemberModalOpen(true)}
             storePromos={storePromos}
+            products={products}
             onOpenPromoManager={() => {
               setAdminPanelInitialTab('promos');
               setIsAdminPanelOpen(true);

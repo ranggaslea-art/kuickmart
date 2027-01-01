@@ -234,25 +234,60 @@ export const PromoInfoManager: React.FC<PromoInfoManagerProps> = ({
 
   // Open Form to Add
   const handleOpenAdd = (defaultType: PromoType = 'banner') => {
+    const isWeek = defaultType === 'product_of_week';
+    const isMonth = defaultType === 'product_of_month';
+    const isFlash = defaultType === 'flash_sale';
     const newPromo: StorePromoInfo = {
       id: `prm_${Date.now()}`,
       type: defaultType,
-      title: defaultType === 'flash_sale' ? 'FLASH SALE SPESIAL KILAT' : 'Promo Diskon Baru Toko',
-      subtitle: 'Dapatkan diskon hemat dan harga spesial untuk produk pilihan.',
-      badgeText: defaultType === 'flash_sale' ? 'FLASH SALE KILAT' : 'DISKON SPESIAL',
-      badgeColor: defaultType === 'flash_sale' ? 'bg-amber-400 text-amber-950 font-bold' : 'bg-red-500 text-white',
-      ctaText: defaultType === 'flash_sale' ? 'Lihat Produk Flash Deals' : 'Cek Promo Sekarang',
-      targetCategory: 'jsm-promo',
-      discountValue: defaultType === 'flash_sale' ? 'Diskon 40%' : 'Hemat 30%',
-      bgGradient: defaultType === 'flash_sale' ? 'from-amber-500 via-orange-500 to-red-600' : 'from-blue-900 via-indigo-900 to-red-900',
+      title: isFlash
+        ? 'FLASH SALE SPESIAL KILAT'
+        : isWeek
+        ? 'Produk Pilihan Minggu Ini'
+        : isMonth
+        ? 'Produk Terbaik Bulan Ini'
+        : 'Promo Diskon Baru Toko',
+      subtitle: isWeek
+        ? 'Rekomendasi produk unggulan spesial minggu ini.'
+        : isMonth
+        ? 'Produk paling laris dan hemat sepanjang bulan ini.'
+        : 'Dapatkan diskon hemat dan harga spesial untuk produk pilihan.',
+      badgeText: isFlash
+        ? 'FLASH SALE KILAT'
+        : isWeek
+        ? 'PRODUCT OF THE WEEK'
+        : isMonth
+        ? 'PRODUCT OF THE MONTH'
+        : 'DISKON SPESIAL',
+      badgeColor: isFlash
+        ? 'bg-amber-400 text-amber-950 font-bold'
+        : isWeek
+        ? 'bg-blue-600 text-white font-bold'
+        : isMonth
+        ? 'bg-indigo-600 text-white font-bold'
+        : 'bg-red-500 text-white',
+      ctaText: isFlash
+        ? 'Lihat Produk Flash Deals'
+        : isWeek || isMonth
+        ? 'Lihat Produk'
+        : 'Cek Promo Sekarang',
+      targetCategory: isWeek || isMonth ? 'all' : 'jsm-promo',
+      discountValue: isFlash ? 'Diskon 40%' : isWeek ? '-20%' : isMonth ? 'Best Seller' : 'Hemat 30%',
+      bgGradient: isFlash
+        ? 'from-amber-500 via-orange-500 to-red-600'
+        : isWeek
+        ? 'from-[#1D4ED8] via-[#2563EB] to-[#0284C7]'
+        : isMonth
+        ? 'from-[#312E81] via-[#4338CA] to-[#1D4ED8]'
+        : 'from-blue-900 via-indigo-900 to-red-900',
       imageUrl: 'https://images.unsplash.com/photo-1542838132-92c53300491e?w=800&auto=format&fit=crop&q=60',
       mediaType: 'photo',
-      displayMode: 'standard',
-      flashHours: defaultType === 'flash_sale' ? 4 : undefined,
-      flashMinutes: defaultType === 'flash_sale' ? 59 : undefined,
+      displayMode: isWeek || isMonth ? 'full_image' : 'standard',
+      flashHours: isFlash ? 4 : undefined,
+      flashMinutes: isFlash ? 59 : undefined,
       isActive: true,
       orderSeq: promos.length + 1,
-      validUntil: 'Promo Hari Ini',
+      validUntil: isWeek ? 'Berlaku Minggu Ini' : isMonth ? 'Promo Bulan Ini' : 'Promo Hari Ini',
       storeId: 'all',
       createdAt: new Date().toISOString().split('T')[0],
       updatedAt: new Date().toISOString().split('T')[0],
@@ -454,6 +489,8 @@ export const PromoInfoManager: React.FC<PromoInfoManagerProps> = ({
 
   // Counters
   const countBanners = promos.filter(p => p.type === 'banner').length;
+  const countPow = promos.filter(p => p.type === 'product_of_week').length;
+  const countPom = promos.filter(p => p.type === 'product_of_month').length;
   const countFlash = promos.filter(p => p.type === 'flash_sale').length;
   const countAnnounce = promos.filter(p => p.type === 'announcement_bar').length;
   const countPerk = promos.filter(p => p.type === 'perk_card').length;
@@ -577,6 +614,32 @@ export const PromoInfoManager: React.FC<PromoInfoManagerProps> = ({
 
           <button
             type="button"
+            onClick={() => setSelectedTypeFilter('product_of_week')}
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 whitespace-nowrap ${
+              selectedTypeFilter === 'product_of_week'
+                ? 'bg-sky-600 text-white shadow-xs'
+                : 'bg-sky-50 text-sky-800 hover:bg-sky-100'
+            }`}
+          >
+            <Calendar className="w-3.5 h-3.5" />
+            <span>Product of the Week ({countPow})</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSelectedTypeFilter('product_of_month')}
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 whitespace-nowrap ${
+              selectedTypeFilter === 'product_of_month'
+                ? 'bg-indigo-600 text-white shadow-xs'
+                : 'bg-indigo-50 text-indigo-800 hover:bg-indigo-100'
+            }`}
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>Product of the Month ({countPom})</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setSelectedTypeFilter('flash_sale')}
             className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 whitespace-nowrap ${
               selectedTypeFilter === 'flash_sale'
@@ -659,6 +722,8 @@ export const PromoInfoManager: React.FC<PromoInfoManagerProps> = ({
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {filteredPromos.map((promo) => {
             const isBanner = promo.type === 'banner';
+            const isPow = promo.type === 'product_of_week';
+            const isPom = promo.type === 'product_of_month';
             const isFlash = promo.type === 'flash_sale';
             const isAnnounce = promo.type === 'announcement_bar';
             const isPerk = promo.type === 'perk_card';
@@ -757,7 +822,19 @@ export const PromoInfoManager: React.FC<PromoInfoManagerProps> = ({
                       )}
 
                       <span className="text-[9px] font-medium bg-black/40 text-stone-200 px-1.5 py-0.5 rounded">
-                        {isBanner ? 'Carousel Banner' : isFlash ? 'Flash Sale Widget' : isAnnounce ? 'Announcement Bar' : 'Perk Card'}
+                        {isBanner
+                          ? 'Carousel Banner'
+                          : isPow
+                          ? 'Product of the Week'
+                          : isPom
+                          ? 'Product of the Month'
+                          : isFlash
+                          ? 'Flash Sale Widget'
+                          : isAnnounce
+                          ? 'Announcement Bar'
+                          : isPerk
+                          ? 'Perk Card'
+                          : 'Promo'}
                       </span>
                     </div>
 
@@ -1023,14 +1100,37 @@ export const PromoInfoManager: React.FC<PromoInfoManagerProps> = ({
                       setCurrentPromo({
                         ...currentPromo,
                         type: newType,
-                        bgGradient: newType === 'flash_sale' ? 'from-amber-500 via-orange-500 to-red-600' : currentPromo.bgGradient,
-                        badgeColor: newType === 'flash_sale' ? 'bg-amber-400 text-amber-950 font-bold' : currentPromo.badgeColor,
-                        badgeText: newType === 'flash_sale' ? 'FLASH SALE KILAT' : currentPromo.badgeText,
+                        bgGradient:
+                          newType === 'flash_sale'
+                            ? 'from-amber-500 via-orange-500 to-red-600'
+                            : newType === 'product_of_week'
+                            ? 'from-[#1D4ED8] via-[#2563EB] to-[#0284C7]'
+                            : newType === 'product_of_month'
+                            ? 'from-[#312E81] via-[#4338CA] to-[#1D4ED8]'
+                            : currentPromo.bgGradient,
+                        badgeColor:
+                          newType === 'flash_sale'
+                            ? 'bg-amber-400 text-amber-950 font-bold'
+                            : newType === 'product_of_week'
+                            ? 'bg-blue-600 text-white font-bold'
+                            : newType === 'product_of_month'
+                            ? 'bg-indigo-600 text-white font-bold'
+                            : currentPromo.badgeColor,
+                        badgeText:
+                          newType === 'flash_sale'
+                            ? 'FLASH SALE KILAT'
+                            : newType === 'product_of_week'
+                            ? 'PRODUCT OF THE WEEK'
+                            : newType === 'product_of_month'
+                            ? 'PRODUCT OF THE MONTH'
+                            : currentPromo.badgeText,
                       });
                     }}
                     className="w-full px-3 py-2 bg-stone-50 border border-stone-200 rounded-xl text-xs font-semibold text-stone-800 focus:outline-none focus:border-orange-500"
                   >
-                    <option value="banner">Banner Carousel Utama (Slide Beranda Atas)</option>
+                    <option value="banner">Banner Carousel Utama (Kiri Beranda Atas)</option>
+                    <option value="product_of_week">Banner Carousel: Product of the Week</option>
+                    <option value="product_of_month">Banner Carousel: Product of the Month</option>
                     <option value="flash_sale">Widget Flash Sale & Diskon Kilat (Hitung Mundur)</option>
                     <option value="announcement_bar">Pengumuman Bar / Ticker Berjalan (Header)</option>
                     <option value="perk_card">Kartu Penawaran / Promo Perk Member</option>
@@ -1590,7 +1690,10 @@ export const PromoInfoManager: React.FC<PromoInfoManagerProps> = ({
                   </div>
 
                   {/* Mode Tampilan Foto/Video Promosi (Full Poster vs Gradien) */}
-                  {(currentPromo.imageUrl || currentPromo.videoUrl) && currentPromo.type === 'banner' && (
+                  {(currentPromo.imageUrl || currentPromo.videoUrl) &&
+                    (currentPromo.type === 'banner' ||
+                      currentPromo.type === 'product_of_week' ||
+                      currentPromo.type === 'product_of_month') && (
                     <div className="p-3 bg-amber-50/80 border border-amber-200 rounded-xl space-y-1.5">
                       <label className="block text-xs font-bold text-amber-950">
                         Pilihan Mode Tampilan Media Banner

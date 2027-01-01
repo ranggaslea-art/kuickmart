@@ -705,7 +705,13 @@ export interface ReceiptInfo {
   serialBaudRate?: 9600 | 19200 | 38400 | 115200; // Baud rate port serial Epson TM-U220 (default 9600)
 }
 
-export type PromoType = 'banner' | 'flash_sale' | 'announcement_bar' | 'perk_card';
+export type PromoType =
+  | 'banner'
+  | 'product_of_week'
+  | 'product_of_month'
+  | 'flash_sale'
+  | 'announcement_bar'
+  | 'perk_card';
 export type PromoMediaType = 'photo' | 'video' | 'gif';
 
 export interface StorePromoInfo {
